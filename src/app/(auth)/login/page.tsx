@@ -123,6 +123,12 @@ export default function LoginPage() {
               Apply now
             </Link>
           </div>
+          <p className="mt-4 pt-4 text-xs text-center text-text-muted" style={{ borderTop: "1px solid rgba(0,0,0,0.06)" }}>
+            Started an application but haven&apos;t submitted it yet?{" "}
+            <Link href="/apply?continue=1" className="font-semibold text-green hover:text-green-dark underline">
+              Continue your application
+            </Link>
+          </p>
         </div>
       </div>
       </div>

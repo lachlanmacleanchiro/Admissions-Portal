@@ -30,10 +30,6 @@ const STEPS = [
 ] as const;
 type StepKey = (typeof STEPS)[number]["key"];
 
-/** Progress is kept on this device so a refresh or closed tab doesn't lose it. */
-const DRAFT_KEY = "nzcc-apply-draft-v1";
-const DRAFT_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
-
 const MAX_UPLOAD_SIZE = 10 * 1024 * 1024;
 const DOC_ONLY_UPLOAD_TYPES = [
   "application/pdf",
@@ -157,14 +153,11 @@ const FILE_LABELS: Record<FileField, string> = {
 type Errors = Record<string, string>;
 type EmailStatus = "idle" | "checking" | "taken" | "available";
 
-interface Draft {
-  savedAt: number;
-  step: number;
-  form: Omit<FormState, "password">;
-  transcriptLater: boolean;
-  citizenshipLater: boolean;
-  savedEducationIndices: number[];
-  fileNames: Partial<Record<FileField, string>>;
+/** Extra wizard state saved alongside the answers with "Save & exit". */
+interface SavedExtras {
+  transcriptLater?: boolean;
+  citizenshipLater?: boolean;
+  savedEducationIndices?: number[];
 }
 
 interface IntakeYearOption {
@@ -212,6 +205,7 @@ function UploadOrLater({
   laterButton,
   laterBody,
   error,
+  savedName,
 }: {
   name: FileField;
   label: string;
@@ -224,6 +218,8 @@ function UploadOrLater({
   laterButton: string;
   laterBody: string;
   error?: string;
+  /** A file already stored with their saved application. */
+  savedName?: string;
 }) {
   return (
     <div id={`f-${name}`}>
@@ -239,6 +235,11 @@ function UploadOrLater({
         </div>
       ) : (
         <div className="flex flex-col gap-3">
+          {savedName && !file && (
+            <p className="text-xs rounded-lg px-3 py-2" style={{ backgroundColor: "#EEF5F1", color: "#114E3B" }}>
+              Saved with your application: <strong className="break-all">{savedName}</strong>. Choose a new file below only if you want to replace it.
+            </p>
+          )}
           <input
             id={`f-${name}-input`}
             type="file"
@@ -250,7 +251,7 @@ function UploadOrLater({
           />
           {file && !error && <p className="text-xs" style={{ color: "#114E3B" }}>Selected: {file.name}</p>}
           <FieldError name={name} message={error} />
-          {!file && (
+          {!file && !savedName && (
             <div>
               <Button variant="secondary" size="sm" type="button" onClick={() => setLater(true)}>
                 {laterButton}
@@ -287,90 +288,43 @@ export function ApplyWizard({ openIntakeYears }: { openIntakeYears: IntakeYearOp
   const [isSubmitted, setIsSubmitted] = useState(false);
   const [emailCheckStatus, setEmailCheckStatus] = useState<EmailStatus>("idle");
   const [showPassword, setShowPassword] = useState(false);
-  // Draft restore: hydrated gates saving until the saved draft (if any) has been loaded.
-  const [hydrated, setHydrated] = useState(false);
-  const [restored, setRestored] = useState<{ savedAt: number; missingFiles: string[] } | null>(null);
+  // Cloud save: the email + password a saved application was opened or saved with,
+  // the files already stored with it, and the "Save & exit" / "Continue" screens.
+  const [draftAuth, setDraftAuth] = useState<{ email: string; password: string } | null>(null);
+  const [savedFiles, setSavedFiles] = useState<Partial<Record<FileField, { filename: string }>>>({});
+  const [restored, setRestored] = useState<{ savedAt: string } | null>(null);
+  const [savedScreenEmail, setSavedScreenEmail] = useState<string | null>(null);
+  const [isSaving, setIsSaving] = useState(false);
+  const [resumeOpen, setResumeOpen] = useState(false);
+  const [resumeEmail, setResumeEmail] = useState("");
+  const [resumePassword, setResumePassword] = useState("");
+  const [resumeError, setResumeError] = useState("");
+  const [isResuming, setIsResuming] = useState(false);
 
   const stepKey: StepKey = STEPS[step].key;
   const emailCheckSeq = useRef(0);
   const pendingFocus = useRef<string | null>(null);
   const prevStep = useRef(step);
 
-  // ── Draft: restore once on load ─────────────────────────────
+  // ── "Continue my application" links (from the saved-application email or login page) ──
   useEffect(() => {
-    try {
-      const raw = window.localStorage.getItem(DRAFT_KEY);
-      if (raw) {
-        const draft = JSON.parse(raw) as Draft;
-        if (Date.now() - draft.savedAt > DRAFT_MAX_AGE_MS) {
-          window.localStorage.removeItem(DRAFT_KEY);
-        } else {
-          const intakeStillOpen = openIntakeYears.some((iy) => iy.id === draft.form.intakeYearId);
-          setForm({
-            ...INITIAL_STATE,
-            ...draft.form,
-            password: "",
-            intakeYearId: intakeStillOpen
-              ? draft.form.intakeYearId
-              : openIntakeYears.length === 1 ? openIntakeYears[0].id : "",
-          });
-          setStep(Math.min(Math.max(0, draft.step), STEPS.length - 1));
-          setTranscriptLater(!!draft.transcriptLater);
-          setCitizenshipLater(!!draft.citizenshipLater);
-          setSavedEducationIndices(new Set(draft.savedEducationIndices ?? []));
-          const missingFiles = (Object.entries(draft.fileNames ?? {}) as [FileField, string][])
-            .filter(([, name]) => !!name)
-            .map(([field, name]) => `${FILE_LABELS[field]} (${name})`);
-          setRestored({ savedAt: draft.savedAt, missingFiles });
-        }
-      }
-    } catch {
-      window.localStorage.removeItem(DRAFT_KEY);
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("continue") === "1") {
+      setResumeOpen(true);
+      setResumeEmail(params.get("email") ?? "");
     }
-    setHydrated(true);
-    // Runs once on mount; openIntakeYears comes from the server and doesn't change.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // ── Draft: save as they go (never the password or the files themselves) ──
+  // ── Warn before leaving mid-application without saving ──
   useEffect(() => {
-    if (!hydrated || isSubmitted) return;
-    const timeout = setTimeout(() => {
-      const { password: _password, ...rest } = form;
-      void _password;
-      const draft: Draft = {
-        savedAt: Date.now(),
-        step,
-        form: rest,
-        transcriptLater,
-        citizenshipLater,
-        savedEducationIndices: Array.from(savedEducationIndices),
-        fileNames: {
-          citizenshipProof: citizenshipProof?.name,
-          ieltsCertificate: ieltsCertificate?.name,
-          recommendationLetter: recommendationLetter?.name,
-          transcript: transcript?.name,
-        },
-      };
-      try {
-        window.localStorage.setItem(DRAFT_KEY, JSON.stringify(draft));
-      } catch {
-        // Storage full or blocked (e.g. private browsing) — the form still works, it just won't be saved.
-      }
-    }, 400);
-    return () => clearTimeout(timeout);
-  }, [hydrated, isSubmitted, form, step, transcriptLater, citizenshipLater, savedEducationIndices, citizenshipProof, ieltsCertificate, recommendationLetter, transcript]);
-
-  // ── Warn before leaving mid-application (files and password aren't saved) ──
-  useEffect(() => {
-    if (isSubmitted || step === 0) return;
+    if (isSubmitted || savedScreenEmail || step === 0) return;
     const handler = (e: BeforeUnloadEvent) => {
       e.preventDefault();
       e.returnValue = "";
     };
     window.addEventListener("beforeunload", handler);
     return () => window.removeEventListener("beforeunload", handler);
-  }, [isSubmitted, step]);
+  }, [isSubmitted, savedScreenEmail, step]);
 
   // ── Scroll: to the first problem after validation, otherwise to the top on a new step ──
   useEffect(() => {
@@ -506,7 +460,7 @@ export function ApplyWizard({ openIntakeYears }: { openIntakeYears: IntakeYearOp
         }
         if (!citizenshipLater) {
           if (fileErrors.citizenshipProof) e.citizenshipProof = fileErrors.citizenshipProof;
-          else if (!citizenshipProof) e.citizenshipProof = "Upload your citizenship or residency proof, or choose to send it later.";
+          else if (!citizenshipProof && !savedFiles.citizenshipProof) e.citizenshipProof = "Upload your citizenship or residency proof, or choose to send it later.";
         }
         break;
       case "contact":
@@ -528,7 +482,7 @@ export function ApplyWizard({ openIntakeYears }: { openIntakeYears: IntakeYearOp
         }
         if (!transcriptLater) {
           if (fileErrors.transcript) e.transcript = fileErrors.transcript;
-          else if (!transcript) e.transcript = "Upload your academic transcript, or choose to send it later.";
+          else if (!transcript && !savedFiles.transcript) e.transcript = "Upload your academic transcript, or choose to send it later.";
         }
         break;
       case "english":
@@ -536,7 +490,7 @@ export function ApplyWizard({ openIntakeYears }: { openIntakeYears: IntakeYearOp
         if (form.englishProficiencyStatus === "IELTS_BOOKED") required("ieltsTestDate", "Enter your IELTS test date.");
         if (form.englishProficiencyStatus === "IELTS_CERTIFIED") {
           if (fileErrors.ieltsCertificate) e.ieltsCertificate = fileErrors.ieltsCertificate;
-          else if (!ieltsCertificate) e.ieltsCertificate = "Upload your IELTS certificate.";
+          else if (!ieltsCertificate && !savedFiles.ieltsCertificate) e.ieltsCertificate = "Upload your IELTS certificate.";
         }
         if (form.englishProficiencyStatus === "HANDBOOK_MET") required("englishProficiencyDetails", "Tell us which requirement you meet.");
         break;
@@ -597,9 +551,8 @@ export function ApplyWizard({ openIntakeYears }: { openIntakeYears: IntakeYearOp
     setStep((s) => Math.max(s - 1, 0));
   }
 
-  function startOver() {
-    if (!window.confirm("Clear your saved application and start again from the beginning?")) return;
-    window.localStorage.removeItem(DRAFT_KEY);
+  /** Clears the form on this device back to a blank application. */
+  function resetForm() {
     setForm(openIntakeYears.length === 1 ? { ...INITIAL_STATE, intakeYearId: openIntakeYears[0].id } : INITIAL_STATE);
     setCitizenshipProof(null);
     setIeltsCertificate(null);
@@ -608,11 +561,126 @@ export function ApplyWizard({ openIntakeYears }: { openIntakeYears: IntakeYearOp
     setTranscriptLater(false);
     setCitizenshipLater(false);
     setSavedEducationIndices(new Set());
+    setSavedFiles({});
+    setDraftAuth(null);
     setFileErrors({});
     setErrors({});
     setError("");
     setRestored(null);
+    setShowPassword(false);
+    setEmailCheckStatus("idle");
     setStep(0);
+  }
+
+  async function startOver() {
+    if (draftAuth) {
+      if (!window.confirm("Start over? This permanently deletes your saved application, including any files you attached.")) return;
+      await fetch("/api/apply/draft/discard", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(draftAuth),
+      }).catch(() => {});
+    } else if (!window.confirm("Clear everything you've entered and start again?")) {
+      return;
+    }
+    resetForm();
+  }
+
+  /** "Save & exit": stores the application (and attached files) online, then clears it from this device. */
+  async function saveAndExit() {
+    setError("");
+    let emailStatus = emailCheckStatus;
+    if (EMAIL_PATTERN.test(form.email.trim()) && emailStatus !== "taken" && emailStatus !== "available") {
+      emailStatus = await checkEmail(form.email.trim());
+    }
+    const accountErrors = validateStep("account", emailStatus);
+    if (Object.keys(accountErrors).length > 0) {
+      const accountIndex = STEPS.findIndex((st) => st.key === "account");
+      if (step !== accountIndex) setStep(accountIndex);
+      showErrors(accountErrors);
+      setError("To save your application, first add your email and a password. You'll use them to continue later.");
+      return;
+    }
+
+    setIsSaving(true);
+    const { password, ...answers } = form;
+    const extras: SavedExtras = { transcriptLater, citizenshipLater, savedEducationIndices: Array.from(savedEducationIndices) };
+    const formData = new FormData();
+    formData.append(
+      "payload",
+      JSON.stringify({
+        lookup: draftAuth ?? undefined,
+        email: form.email.trim(),
+        password,
+        firstName: form.firstName.trim(),
+        step,
+        data: { ...answers, ...extras },
+        removeFiles: [citizenshipLater && "citizenshipProof", transcriptLater && "transcript"].filter(Boolean),
+      })
+    );
+    if (citizenshipProof && !citizenshipLater) formData.append("citizenshipProof", citizenshipProof);
+    if (ieltsCertificate) formData.append("ieltsCertificate", ieltsCertificate);
+    if (recommendationLetter) formData.append("recommendationLetter", recommendationLetter);
+    if (transcript && !transcriptLater) formData.append("transcript", transcript);
+
+    setSubmitProgress(0);
+    const res = await uploadWithProgress<{ error?: string }>("/api/apply/draft", formData, setSubmitProgress);
+    setSubmitProgress(null);
+    setIsSaving(false);
+    if (!res.ok) {
+      setError(res.data?.error ?? "Your application wasn't saved. Check your connection and try again.");
+      return;
+    }
+    const email = form.email.trim();
+    resetForm();
+    setSavedScreenEmail(email);
+    window.scrollTo({ top: 0 });
+  }
+
+  /** "Continue a saved application": loads it with the email + password it was saved with. */
+  async function resumeSaved(e: React.FormEvent) {
+    e.preventDefault();
+    setResumeError("");
+    if (!resumeEmail.trim() || !resumePassword) {
+      setResumeError("Enter the email and password you used when you saved your application.");
+      return;
+    }
+    setIsResuming(true);
+    const res = await fetch("/api/apply/draft/resume", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email: resumeEmail.trim(), password: resumePassword }),
+    }).catch(() => null);
+    setIsResuming(false);
+    if (!res) {
+      setResumeError("We couldn't reach the server. Check your connection and try again.");
+      return;
+    }
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      setResumeError(data.error ?? "We couldn't open your saved application. Try again.");
+      return;
+    }
+
+    const { transcriptLater: tLater, citizenshipLater: cLater, savedEducationIndices: eduIdx, ...answers } = (data.data ?? {}) as Partial<FormState> & SavedExtras;
+    const intakeStillOpen = openIntakeYears.some((iy) => iy.id === answers.intakeYearId);
+    resetForm();
+    setForm({
+      ...INITIAL_STATE,
+      ...answers,
+      password: resumePassword,
+      intakeYearId: intakeStillOpen ? answers.intakeYearId! : openIntakeYears.length === 1 ? openIntakeYears[0].id : "",
+    });
+    setTranscriptLater(!!tLater);
+    setCitizenshipLater(!!cLater);
+    setSavedEducationIndices(new Set(eduIdx ?? []));
+    setSavedFiles(data.files ?? {});
+    setDraftAuth({ email: data.email, password: resumePassword });
+    setRestored({ savedAt: data.savedAt });
+    setStep(Math.min(Math.max(0, Number(data.step) || 0), STEPS.length - 1));
+    setResumeOpen(false);
+    setResumePassword("");
+    setSavedScreenEmail(null);
   }
 
   async function handleSubmit() {
@@ -674,8 +742,16 @@ export function ApplyWizard({ openIntakeYears }: { openIntakeYears: IntakeYearOp
       guardianPhone: form.guardianPhone || undefined, guardianRelation: form.guardianRelation || undefined,
     };
 
+    // Files already stored with a saved application are reused rather than re-uploaded.
+    const useSavedFiles = (Object.keys(savedFiles) as FileField[]).filter((field) => {
+      if (field === "citizenshipProof") return !citizenshipProof && !citizenshipLater;
+      if (field === "transcript") return !transcript && !transcriptLater;
+      if (field === "ieltsCertificate") return !ieltsCertificate && form.englishProficiencyStatus === "IELTS_CERTIFIED";
+      return !recommendationLetter;
+    });
+
     const formData = new FormData();
-    formData.append("payload", JSON.stringify(payload));
+    formData.append("payload", JSON.stringify({ ...payload, draftLookup: draftAuth ?? undefined, useSavedFiles }));
     if (citizenshipProof && !citizenshipLater) formData.append("citizenshipProof", citizenshipProof);
     if (ieltsCertificate && form.englishProficiencyStatus === "IELTS_CERTIFIED") formData.append("ieltsCertificate", ieltsCertificate);
     if (recommendationLetter) formData.append("recommendationLetter", recommendationLetter);
@@ -691,7 +767,6 @@ export function ApplyWizard({ openIntakeYears }: { openIntakeYears: IntakeYearOp
       return;
     }
 
-    window.localStorage.removeItem(DRAFT_KEY);
     setIsSubmitted(true);
   }
 
@@ -749,6 +824,39 @@ export function ApplyWizard({ openIntakeYears }: { openIntakeYears: IntakeYearOp
   const wordCount = form.personalStatement.trim() ? form.personalStatement.trim().split(/\s+/).length : 0;
   const errorCount = Object.keys(errors).length;
 
+  if (savedScreenEmail) {
+    return (
+      <div className="bg-white rounded-xl shadow-sm px-6 sm:px-10 py-12 sm:py-14 flex flex-col items-center text-center">
+        <div className="w-16 h-16 rounded-full flex items-center justify-center mb-6" style={{ backgroundColor: "rgba(17,78,59,0.1)" }}>
+          <svg className="w-8 h-8" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2} style={{ color: "#114E3B" }} aria-hidden="true">
+            <path strokeLinecap="round" strokeLinejoin="round" d="M5 4h11l3 3v13H5V4zm3 0v5h7V4M8 20v-6h8v6" />
+          </svg>
+        </div>
+        <h2 className="font-serif text-2xl text-text mb-4">Your application is saved</h2>
+        <p className="text-sm text-text-muted max-w-lg leading-relaxed">
+          You&apos;ve been signed out of your application on this device. To carry on — here or on another phone, tablet or computer — go to the application page, choose <strong>Continue a saved application</strong>, and enter:
+        </p>
+        <ul className="text-sm mt-4 text-left rounded-lg px-5 py-3 max-w-md w-full" style={{ backgroundColor: "#F8F8F6", color: "#333" }}>
+          <li>Email: <strong className="break-all">{savedScreenEmail}</strong></li>
+          <li>The password you created</li>
+        </ul>
+        <p className="text-sm text-text-muted max-w-lg leading-relaxed mt-4">
+          We&apos;ve also emailed you a link to continue. Saved applications are kept for 30 days after your last save.
+        </p>
+        <Button
+          className="mt-8"
+          onClick={() => {
+            setResumeEmail(savedScreenEmail);
+            setResumeOpen(true);
+            setSavedScreenEmail(null);
+          }}
+        >
+          Continue now
+        </Button>
+      </div>
+    );
+  }
+
   if (isSubmitted) {
     return (
       <div className="bg-white rounded-xl shadow-sm px-6 sm:px-10 py-12 sm:py-14 flex flex-col items-center text-center">
@@ -783,16 +891,11 @@ export function ApplyWizard({ openIntakeYears }: { openIntakeYears: IntakeYearOp
     <div className="flex flex-col gap-4">
       {restored && (
         <div role="status" className="rounded-xl px-4 sm:px-5 py-4 text-sm" style={{ backgroundColor: "#EEF5F1", border: "1px solid rgba(17,78,59,0.15)", color: "#114E3B" }}>
-          <p className="font-semibold">Welcome back — we&apos;ve restored your application</p>
+          <p className="font-semibold">Welcome back — we&apos;ve opened your saved application</p>
           <p className="text-xs mt-1" style={{ color: "#2f6b55" }}>
-            {`Saved ${new Date(restored.savedAt).toLocaleString("en-NZ", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })} on this device. `}
-            For your security we don&apos;t save your password, so you&apos;ll be asked to enter it again before you submit.
+            {`Last saved ${new Date(restored.savedAt).toLocaleString("en-NZ", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}. `}
+            Press <strong>Save &amp; exit</strong> at any time to save your progress again.
           </p>
-          {restored.missingFiles.length > 0 && (
-            <p className="text-xs mt-1" style={{ color: "#2f6b55" }}>
-              Files can&apos;t be saved, so please re-attach: {restored.missingFiles.join(", ")}.
-            </p>
-          )}
           <div className="flex gap-4 mt-2">
             <button type="button" onClick={() => setRestored(null)} className="text-xs font-semibold underline">Dismiss</button>
             <button type="button" onClick={startOver} className="text-xs font-semibold underline" style={{ color: "#a93226" }}>Start over</button>
@@ -803,6 +906,28 @@ export function ApplyWizard({ openIntakeYears }: { openIntakeYears: IntakeYearOp
       <StepShell stepIndex={step}>
         {stepKey === "path" && (
           <div className="flex flex-col gap-4">
+            <div className="rounded-xl px-4 py-3" style={{ backgroundColor: "#F8F8F6", border: "1px solid rgba(0,0,0,0.06)" }}>
+              {resumeOpen ? (
+                <form onSubmit={resumeSaved} className="flex flex-col gap-3" aria-labelledby="resume-heading">
+                  <p id="resume-heading" className="text-sm font-semibold text-text">Continue a saved application</p>
+                  <p className="text-xs text-text-muted -mt-2">Enter the email and password you used when you saved it.</p>
+                  <Input label="Email" id="resume-email" type="email" inputMode="email" autoComplete="email" value={resumeEmail} onChange={(e) => setResumeEmail(e.target.value)} />
+                  <Input label="Password" id="resume-password" type="password" autoComplete="current-password" value={resumePassword} onChange={(e) => setResumePassword(e.target.value)} />
+                  {resumeError && <p role="alert" className="text-xs text-red-flag">{resumeError}</p>}
+                  <div className="flex gap-3">
+                    <Button type="submit" size="sm" isLoading={isResuming}>Continue</Button>
+                    <Button type="button" size="sm" variant="ghost" onClick={() => { setResumeOpen(false); setResumeError(""); }}>Cancel</Button>
+                  </div>
+                </form>
+              ) : (
+                <p className="text-sm" style={{ color: "#444" }}>
+                  Started an application already?{" "}
+                  <button type="button" onClick={() => setResumeOpen(true)} className="font-semibold underline" style={{ color: "#114E3B" }}>
+                    Continue a saved application
+                  </button>
+                </p>
+              )}
+            </div>
             <p className="text-sm text-text-muted mb-2">Select the option that best describes your application.</p>
             <div id="f-category" role="group" aria-label="Applicant type" className="grid grid-cols-2 gap-3">
               {([
@@ -1021,6 +1146,7 @@ export function ApplyWizard({ openIntakeYears }: { openIntakeYears: IntakeYearOp
               laterButton="I'll send my proof later"
               laterBody="We'll add “Upload your citizenship or residency proof” to your tasks in the student portal, so you can upload it once you have it."
               error={errors.citizenshipProof ?? fileErrors.citizenshipProof}
+              savedName={savedFiles.citizenshipProof?.filename}
             />
           </div>
         )}
@@ -1145,6 +1271,7 @@ export function ApplyWizard({ openIntakeYears }: { openIntakeYears: IntakeYearOp
               laterButton="I'll submit my transcript later"
               laterBody="We'll add “Upload your academic transcript” to your tasks in the student portal, so you can upload it once you have it."
               error={errors.transcript ?? fileErrors.transcript}
+              savedName={savedFiles.transcript?.filename}
             />
           </div>
         )}
@@ -1174,6 +1301,7 @@ export function ApplyWizard({ openIntakeYears }: { openIntakeYears: IntakeYearOp
                   className="text-sm"
                 />
                 {ieltsCertificate && !fileErrors.ieltsCertificate && <p className="text-xs mt-1" style={{ color: "#114E3B" }}>Selected: {ieltsCertificate.name}</p>}
+                {!ieltsCertificate && savedFiles.ieltsCertificate && <p className="text-xs mt-1" style={{ color: "#114E3B" }}>Saved with your application: {savedFiles.ieltsCertificate.filename}</p>}
                 <FieldError name="ieltsCertificate" message={errors.ieltsCertificate ?? fileErrors.ieltsCertificate} />
               </div>
             )}
@@ -1302,6 +1430,7 @@ export function ApplyWizard({ openIntakeYears }: { openIntakeYears: IntakeYearOp
                 className="text-sm"
               />
               {recommendationLetter && !fileErrors.recommendationLetter && <p className="text-xs mt-1" style={{ color: "#114E3B" }}>Selected: {recommendationLetter.name}</p>}
+              {!recommendationLetter && savedFiles.recommendationLetter && <p className="text-xs mt-1" style={{ color: "#114E3B" }}>Saved with your application: {savedFiles.recommendationLetter.filename}</p>}
               <FieldError name="recommendationLetter" message={errors.recommendationLetter ?? fileErrors.recommendationLetter} />
             </div>
           </div>
@@ -1409,23 +1538,35 @@ export function ApplyWizard({ openIntakeYears }: { openIntakeYears: IntakeYearOp
             <UploadProgress
               progress={submitProgress}
               fileName={citizenshipProof || ieltsCertificate || recommendationLetter || transcript ? "your application and documents" : "your application"}
-              processingLabel="Creating your account…"
+              processingLabel={isSaving ? "Saving your application…" : "Creating your account…"}
             />
           </div>
         )}
 
-        <div className="flex justify-between gap-3 mt-8">
-          <Button variant="ghost" type="button" onClick={back} disabled={step === 0 || isLoading}>Back</Button>
-          {step === STEPS.length - 1 ? (
-            <Button type="button" onClick={handleSubmit} isLoading={isLoading}>Submit Application</Button>
-          ) : (
-            <Button type="button" onClick={next}>Next</Button>
-          )}
+        <div className="flex items-center justify-between gap-3 mt-8">
+          <Button variant="ghost" type="button" onClick={back} disabled={step === 0 || isLoading || isSaving}>Back</Button>
+          <div className="flex items-center gap-2">
+            {step > 0 && (
+              <Button variant="secondary" type="button" onClick={saveAndExit} isLoading={isSaving} disabled={isLoading}>
+                Save &amp; exit
+              </Button>
+            )}
+            {step === STEPS.length - 1 ? (
+              <Button type="button" onClick={handleSubmit} isLoading={isLoading} disabled={isSaving}>Submit Application</Button>
+            ) : (
+              <Button type="button" onClick={next} disabled={isSaving}>Next</Button>
+            )}
+          </div>
         </div>
-        {hydrated && step > 0 && (
+        {step > 0 && (
           <p className="text-[11px] text-center mt-4" style={{ color: "#aaa" }}>
-            Your progress is saved on this device (except your password and files).{" "}
-            <button type="button" onClick={startOver} className="underline">Start over</button>
+            Need a break? <strong>Save &amp; exit</strong> saves your application online so you can finish it on any device.
+            {draftAuth && (
+              <>
+                {" "}
+                <button type="button" onClick={startOver} className="underline">Start over</button>
+              </>
+            )}
           </p>
         )}
       </StepShell>

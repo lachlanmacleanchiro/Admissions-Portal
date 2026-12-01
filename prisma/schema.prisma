@@ -1058,3 +1058,29 @@ model MailMessage {
   @@index([threadId])
   @@index([isRead])
 }
+
+// ─────────────────────────────────────────────
+// APPLICATION DRAFT
+// An unfinished online application, saved with "Save & exit" so the applicant
+// can continue on any device. Locked with the email + password they chose on
+// the account step; deleted when they submit or after it expires.
+// ─────────────────────────────────────────────
+
+model ApplicationDraft {
+  id              String    @id @default(cuid())
+  email           String    @unique
+  passwordHash    String
+  // Wizard answers (never the password) and the step they were on.
+  data            Json
+  step            Int       @default(0)
+  // Uploaded files: { [field]: { key, filename, mimeType, sizeBytes } }
+  files           Json      @default("{}")
+  failedAttempts  Int       @default(0)
+  lockedUntil     DateTime?
+  lastEmailedAt   DateTime?
+  expiresAt       DateTime
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  @@index([expiresAt])
+}

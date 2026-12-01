@@ -6,6 +6,8 @@ import { sendTemplatedEmail, buildAppUrl } from "@/lib/email";
 import { getStorageProvider } from "@/lib/storage";
 import { logApplicationError } from "@/lib/errorLog";
 import { isResidencyStatus } from "@/lib/residency";
+import { deleteDraft, findDraftWithPassword, readDraftFiles, type DraftFiles } from "@/lib/applicationDrafts";
+import type { ApplyFileField } from "@/lib/applyFiles";
 import { TRANSCRIPT_TASK, CITIZENSHIP_PROOF_TASK, CITIZENSHIP_PROOF_MIME_TYPES } from "@/lib/signupLaterTasks";
 
 const PDF_ONLY_MIME_TYPES = ["application/pdf"];
@@ -145,6 +147,21 @@ async function handleApply(req: NextRequest) {
     return Response.json({ error: "One or more files exceed the 10MB limit." }, { status: 400 });
   }
 
+  // Files attached before "Save & exit" are already stored with the saved application.
+  const draftLookup = payload.draftLookup as { email?: string; password?: string } | undefined;
+  const useSavedFiles: string[] = Array.isArray(payload.useSavedFiles) ? payload.useSavedFiles : [];
+  let savedDraft: { id: string; files: DraftFiles } | null = null;
+  if (draftLookup?.email && draftLookup?.password) {
+    const found = await findDraftWithPassword(draftLookup.email, draftLookup.password);
+    if (found.status === "ok") savedDraft = { id: found.draft.id, files: readDraftFiles(found.draft.files) };
+  }
+  const fromDraft = (field: ApplyFileField) =>
+    savedDraft && useSavedFiles.includes(field) ? savedDraft.files[field] ?? null : null;
+  citizenshipProof ??= fromDraft("citizenshipProof");
+  ieltsCertificate ??= fromDraft("ieltsCertificate");
+  recommendationLetter ??= fromDraft("recommendationLetter");
+  transcript ??= fromDraft("transcript");
+
   const passwordHash = await bcrypt.hash(password, 12);
   const applicantNumber = await generateNextApplicantNumber();
 
@@ -281,6 +298,12 @@ async function handleApply(req: NextRequest) {
 
     return user.id;
   });
+
+  // Submitted: the saved application is no longer needed (keep the files now attached to it).
+  if (savedDraft) {
+    const usedKeys = [citizenshipProof, ieltsCertificate, recommendationLetter, transcript].filter(Boolean).map((f) => f!.key);
+    await deleteDraft(savedDraft.id, savedDraft.files, usedKeys);
+  }
 
   const token = await issueVerificationToken(userId, "EMAIL_VERIFICATION");
   const verifyUrl = buildAppUrl(`/verify-email?token=${token}`);
