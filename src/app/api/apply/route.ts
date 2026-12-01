@@ -6,7 +6,7 @@ import { sendTemplatedEmail, buildAppUrl } from "@/lib/email";
 import { getStorageProvider } from "@/lib/storage";
 import { logApplicationError } from "@/lib/errorLog";
 import { isResidencyStatus } from "@/lib/residency";
-import { TRANSCRIPT_TASK } from "@/lib/transcripts";
+import { TRANSCRIPT_TASK, CITIZENSHIP_PROOF_TASK, CITIZENSHIP_PROOF_MIME_TYPES } from "@/lib/signupLaterTasks";
 
 const PDF_ONLY_MIME_TYPES = ["application/pdf"];
 const DOC_UPLOAD_MIME_TYPES = [
@@ -134,13 +134,13 @@ async function handleApply(req: NextRequest) {
 
   let citizenshipProof, ieltsCertificate, recommendationLetter, transcript;
   try {
-    citizenshipProof = await uploadIfPresent(formData.get("citizenshipProof") as File | null, PDF_ONLY_MIME_TYPES);
+    citizenshipProof = await uploadIfPresent(formData.get("citizenshipProof") as File | null, CITIZENSHIP_PROOF_MIME_TYPES);
     ieltsCertificate = await uploadIfPresent(formData.get("ieltsCertificate") as File | null, PDF_ONLY_MIME_TYPES);
     recommendationLetter = await uploadIfPresent(formData.get("recommendationLetter") as File | null, DOC_UPLOAD_MIME_TYPES);
     transcript = await uploadIfPresent(formData.get("transcript") as File | null, DOC_UPLOAD_MIME_TYPES);
   } catch (err) {
     if (err instanceof Error && err.message === "FILE_TYPE_NOT_ALLOWED") {
-      return Response.json({ error: "Uploaded files must be a PDF (or Word document for the transcript and recommendation letter)." }, { status: 400 });
+      return Response.json({ error: "One of your files isn't an accepted type. Citizenship proof can be a PDF, JPG or PNG; the IELTS certificate must be a PDF; the transcript and recommendation letter can be PDF or Word." }, { status: 400 });
     }
     return Response.json({ error: "One or more files exceed the 10MB limit." }, { status: 400 });
   }
@@ -222,7 +222,22 @@ async function handleApply(req: NextRequest) {
       transcript && { ...transcript, documentType: "ACADEMIC_TRANSCRIPT" },
     ].filter(Boolean) as (NonNullable<typeof citizenshipProof> & { documentType: string })[];
 
-    // No transcript yet: give them a task so it stays on their to-do list.
+    // Documents they chose to send later become tasks, so they stay on their to-do list.
+    if (!citizenshipProof) {
+      await tx.task.create({
+        data: {
+          applicationId: application.id,
+          title: CITIZENSHIP_PROOF_TASK.title,
+          description: CITIZENSHIP_PROOF_TASK.description,
+          audience: "STUDENT",
+          isRequired: true,
+          requiresDocument: true,
+          requiredDocumentCategory: "ANY",
+          documentInstructions: CITIZENSHIP_PROOF_TASK.documentInstructions,
+          assignedById: user.id,
+        },
+      });
+    }
     if (!transcript) {
       await tx.task.create({
         data: {

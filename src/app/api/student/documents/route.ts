@@ -5,6 +5,7 @@ import { isMimeTypeAllowed, categoryRejectionMessage } from "@/lib/documentValid
 import { logAudit } from "@/lib/audit";
 import { notifyAdminsOfDocumentUpload } from "@/lib/notifications";
 import { createTimelineEvent } from "@/lib/timeline";
+import { CITIZENSHIP_PROOF_MIME_TYPES } from "@/lib/signupLaterTasks";
 
 const ALLOWED_DOCUMENT_TYPES = [
   "GENERAL",
@@ -16,7 +17,7 @@ const ALLOWED_DOCUMENT_TYPES = [
   "ACADEMIC_TRANSCRIPT",
 ];
 // Must match the application form, which only accepts PDFs for these.
-const PDF_ONLY_DOCUMENT_TYPES = ["CITIZENSHIP_PROOF", "IELTS_CERTIFICATE"];
+const PDF_ONLY_DOCUMENT_TYPES = ["IELTS_CERTIFICATE"];
 
 export async function POST(req: Request) {
   const session = await auth();
@@ -59,6 +60,10 @@ export async function POST(req: Request) {
     if (!task) return Response.json({ error: "Task not found." }, { status: 404 });
     if (!isMimeTypeAllowed(file.type, task.requiredDocumentCategory)) {
       return Response.json({ error: categoryRejectionMessage(task.requiredDocumentCategory) }, { status: 400 });
+    }
+  } else if (documentType === "CITIZENSHIP_PROOF") {
+    if (!CITIZENSHIP_PROOF_MIME_TYPES.includes(file.type)) {
+      return Response.json({ error: "Citizenship proof must be a PDF, JPG or PNG." }, { status: 400 });
     }
   } else if (PDF_ONLY_DOCUMENT_TYPES.includes(documentType)) {
     if (file.type !== "application/pdf") {

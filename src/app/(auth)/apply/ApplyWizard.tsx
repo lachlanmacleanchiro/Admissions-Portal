@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
+import Link from "next/link";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Select } from "@/components/ui/Select";
@@ -9,20 +10,38 @@ import { Textarea } from "@/components/ui/Textarea";
 import { uploadWithProgress } from "@/lib/uploadWithProgress";
 import { UploadProgress } from "@/components/ui/UploadProgress";
 import { RESIDENCY_STATUS_LABELS, RESIDENCY_STATUS_KEYS } from "@/lib/residency";
+import { COUNTRIES, PRIORITY_COUNTRIES } from "@/lib/countries";
+import { CITIZENSHIP_PROOF_ACCEPT, CITIZENSHIP_PROOF_MIME_TYPES } from "@/lib/signupLaterTasks";
 
+// Steps are referred to by key, so they can be reordered without renumbering.
 const STEPS = [
-  "Choose Path",
-  "Personal Details",
-  "Support & Disclosure",
-  "Contact Details",
-  "Education Record",
-  "English Proficiency",
-  "Academic Integrity",
-  "Chiropractic Experience",
-  "Personal Statement",
-  "General Information",
-  "Finalisation",
+  { key: "path", title: "Choose Path" },
+  { key: "account", title: "Create Your Account" },
+  { key: "about", title: "About You" },
+  { key: "contact", title: "Contact Details" },
+  { key: "education", title: "Education Record" },
+  { key: "english", title: "English Proficiency" },
+  { key: "support", title: "Support & Disclosure" },
+  { key: "integrity", title: "Academic Integrity" },
+  { key: "experience", title: "Chiropractic Experience" },
+  { key: "statement", title: "Personal Statement" },
+  { key: "general", title: "General Information" },
+  { key: "final", title: "Finalisation" },
+] as const;
+type StepKey = (typeof STEPS)[number]["key"];
+
+/** Progress is kept on this device so a refresh or closed tab doesn't lose it. */
+const DRAFT_KEY = "nzcc-apply-draft-v1";
+const DRAFT_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
+
+const MAX_UPLOAD_SIZE = 10 * 1024 * 1024;
+const DOC_ONLY_UPLOAD_TYPES = [
+  "application/pdf",
+  "application/msword",
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
 ];
+const PDF_ONLY_UPLOAD_TYPES = ["application/pdf"];
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 interface EducationEntry {
   level: "SECONDARY" | "TERTIARY";
@@ -48,7 +67,6 @@ interface FormState {
   preferredFirstName: string;
   email: string;
   password: string;
-  confirmPassword: string;
   dateOfBirth: string;
   gender: string;
   preferredPronouns: string;
@@ -109,7 +127,7 @@ interface FormState {
 
 const INITIAL_STATE: FormState = {
   category: "", intakeYearId: "",
-  firstName: "", lastName: "", middleName: "", preferredFirstName: "", email: "", password: "", confirmPassword: "",
+  firstName: "", lastName: "", middleName: "", preferredFirstName: "", email: "", password: "",
   dateOfBirth: "", gender: "", preferredPronouns: "", maoriPacificaStatus: "", citizenshipCountry: "",
   isNzCitizen: "", residencyStatus: "", residencyStatusDetails: "",
   hasDisabilitySupportNeed: false, disabilitySupportCategory: "",
@@ -128,37 +146,121 @@ const INITIAL_STATE: FormState = {
   guardianName: "", guardianEmail: "", guardianPhone: "", guardianRelation: "",
 };
 
-function StepShell({
-  stepIndex,
-  children,
-}: {
-  stepIndex: number;
-  children: React.ReactNode;
-}) {
-  return (
-    <div className="bg-white rounded-xl shadow-sm p-8">
-      <div className="flex items-center justify-between mb-6">
-        <p className="text-xs font-semibold uppercase tracking-widest" style={{ color: "#999" }}>
-          Step {stepIndex + 1} of {STEPS.length}
-        </p>
-        <p className="text-xs" style={{ color: "#bbb" }}>{STEPS[stepIndex]}</p>
-      </div>
-      <div className="w-full h-1 rounded-full mb-8" style={{ backgroundColor: "#F0F0EE" }}>
-        <div
-          className="h-1 rounded-full transition-all"
-          style={{ width: `${((stepIndex + 1) / STEPS.length) * 100}%`, backgroundColor: "#114E3B" }}
-        />
-      </div>
-      <h2 className="font-serif text-xl text-text mb-6">{STEPS[stepIndex]}</h2>
-      {children}
-    </div>
-  );
+type FileField = "citizenshipProof" | "ieltsCertificate" | "recommendationLetter" | "transcript";
+const FILE_LABELS: Record<FileField, string> = {
+  citizenshipProof: "Citizenship / residency proof",
+  ieltsCertificate: "IELTS certificate",
+  recommendationLetter: "Recommendation letter",
+  transcript: "Academic transcript",
+};
+
+type Errors = Record<string, string>;
+type EmailStatus = "idle" | "checking" | "taken" | "available";
+
+interface Draft {
+  savedAt: number;
+  step: number;
+  form: Omit<FormState, "password">;
+  transcriptLater: boolean;
+  citizenshipLater: boolean;
+  savedEducationIndices: number[];
+  fileNames: Partial<Record<FileField, string>>;
 }
 
 interface IntakeYearOption {
   id: string;
   year: number;
   label: string;
+}
+
+function StepShell({ stepIndex, children }: { stepIndex: number; children: React.ReactNode }) {
+  return (
+    <div className="bg-white rounded-xl shadow-sm p-5 sm:p-8">
+      <div className="flex items-center justify-between mb-4 sm:mb-6">
+        <p className="text-xs font-semibold uppercase tracking-widest" style={{ color: "#999" }}>
+          Step {stepIndex + 1} of {STEPS.length}
+        </p>
+        <p className="text-xs hidden sm:block" style={{ color: "#bbb" }}>{STEPS[stepIndex].title}</p>
+      </div>
+      <div className="w-full h-1 rounded-full mb-6 sm:mb-8" style={{ backgroundColor: "#F0F0EE" }}>
+        <div
+          className="h-1 rounded-full transition-all"
+          style={{ width: `${((stepIndex + 1) / STEPS.length) * 100}%`, backgroundColor: "#114E3B" }}
+        />
+      </div>
+      <h2 className="font-serif text-xl text-text mb-6">{STEPS[stepIndex].title}</h2>
+      {children}
+    </div>
+  );
+}
+
+function FieldError({ name, message }: { name: string; message?: string }) {
+  if (!message) return null;
+  return <p id={`f-${name}-error`} className="text-xs text-red-flag mt-1">{message}</p>;
+}
+
+/** A file upload with an "I'll send this later" option, which gives the applicant a task instead. */
+function UploadOrLater({
+  name,
+  label,
+  hint,
+  accept,
+  file,
+  onSelect,
+  later,
+  setLater,
+  laterButton,
+  laterBody,
+  error,
+}: {
+  name: FileField;
+  label: string;
+  hint: string;
+  accept: string;
+  file: File | null;
+  onSelect: (e: React.ChangeEvent<HTMLInputElement>) => void;
+  later: boolean;
+  setLater: (later: boolean) => void;
+  laterButton: string;
+  laterBody: string;
+  error?: string;
+}) {
+  return (
+    <div id={`f-${name}`}>
+      <label htmlFor={`f-${name}-input`} className="text-sm font-semibold text-text mb-1.5 block">{label}</label>
+      <p className="text-xs text-text-muted mb-2">{hint}</p>
+      {later ? (
+        <div className="rounded-lg px-4 py-3 text-sm" style={{ backgroundColor: "#EEF5F1", color: "#114E3B" }}>
+          <p className="font-semibold">You&apos;ll send this later</p>
+          <p className="text-xs mt-0.5" style={{ color: "#2f6b55" }}>{laterBody}</p>
+          <button type="button" onClick={() => setLater(false)} className="text-xs font-semibold underline mt-2">
+            Upload it now instead
+          </button>
+        </div>
+      ) : (
+        <div className="flex flex-col gap-3">
+          <input
+            id={`f-${name}-input`}
+            type="file"
+            onChange={onSelect}
+            accept={accept}
+            aria-invalid={!!error || undefined}
+            aria-describedby={error ? `f-${name}-error` : undefined}
+            className="text-sm"
+          />
+          {file && !error && <p className="text-xs" style={{ color: "#114E3B" }}>Selected: {file.name}</p>}
+          <FieldError name={name} message={error} />
+          {!file && (
+            <div>
+              <Button variant="secondary" size="sm" type="button" onClick={() => setLater(true)}>
+                {laterButton}
+              </Button>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
 }
 
 export function ApplyWizard({ openIntakeYears }: { openIntakeYears: IntakeYearOption[] }) {
@@ -172,76 +274,193 @@ export function ApplyWizard({ openIntakeYears }: { openIntakeYears: IntakeYearOp
   const [ieltsCertificate, setIeltsCertificate] = useState<File | null>(null);
   const [recommendationLetter, setRecommendationLetter] = useState<File | null>(null);
   const [transcript, setTranscript] = useState<File | null>(null);
-  // Applicants without a transcript to hand can send it later; they get a task for it.
+  // Applicants can send these later; they get a task for each one skipped.
   const [transcriptLater, setTranscriptLater] = useState(false);
-  const [fileErrors, setFileErrors] = useState<{ citizenshipProof?: string; ieltsCertificate?: string; recommendationLetter?: string; transcript?: string }>({});
+  const [citizenshipLater, setCitizenshipLater] = useState(false);
+  const [fileErrors, setFileErrors] = useState<Partial<Record<FileField, string>>>({});
+  const [errors, setErrors] = useState<Errors>({});
   const [error, setError] = useState("");
   const [isLoading, setIsLoading] = useState(false);
   // 0–1 while the application and its files upload; null otherwise.
   const [submitProgress, setSubmitProgress] = useState<number | null>(null);
   const [savedEducationIndices, setSavedEducationIndices] = useState<Set<number>>(new Set());
   const [isSubmitted, setIsSubmitted] = useState(false);
-  const [emailCheckStatus, setEmailCheckStatus] = useState<"idle" | "checking" | "taken" | "available">("idle");
+  const [emailCheckStatus, setEmailCheckStatus] = useState<EmailStatus>("idle");
+  const [showPassword, setShowPassword] = useState(false);
+  // Draft restore: hydrated gates saving until the saved draft (if any) has been loaded.
+  const [hydrated, setHydrated] = useState(false);
+  const [restored, setRestored] = useState<{ savedAt: number; missingFiles: string[] } | null>(null);
+
+  const stepKey: StepKey = STEPS[step].key;
+  const emailCheckSeq = useRef(0);
+  const pendingFocus = useRef<string | null>(null);
+  const prevStep = useRef(step);
+
+  // ── Draft: restore once on load ─────────────────────────────
+  useEffect(() => {
+    try {
+      const raw = window.localStorage.getItem(DRAFT_KEY);
+      if (raw) {
+        const draft = JSON.parse(raw) as Draft;
+        if (Date.now() - draft.savedAt > DRAFT_MAX_AGE_MS) {
+          window.localStorage.removeItem(DRAFT_KEY);
+        } else {
+          const intakeStillOpen = openIntakeYears.some((iy) => iy.id === draft.form.intakeYearId);
+          setForm({
+            ...INITIAL_STATE,
+            ...draft.form,
+            password: "",
+            intakeYearId: intakeStillOpen
+              ? draft.form.intakeYearId
+              : openIntakeYears.length === 1 ? openIntakeYears[0].id : "",
+          });
+          setStep(Math.min(Math.max(0, draft.step), STEPS.length - 1));
+          setTranscriptLater(!!draft.transcriptLater);
+          setCitizenshipLater(!!draft.citizenshipLater);
+          setSavedEducationIndices(new Set(draft.savedEducationIndices ?? []));
+          const missingFiles = (Object.entries(draft.fileNames ?? {}) as [FileField, string][])
+            .filter(([, name]) => !!name)
+            .map(([field, name]) => `${FILE_LABELS[field]} (${name})`);
+          setRestored({ savedAt: draft.savedAt, missingFiles });
+        }
+      }
+    } catch {
+      window.localStorage.removeItem(DRAFT_KEY);
+    }
+    setHydrated(true);
+    // Runs once on mount; openIntakeYears comes from the server and doesn't change.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // ── Draft: save as they go (never the password or the files themselves) ──
+  useEffect(() => {
+    if (!hydrated || isSubmitted) return;
+    const timeout = setTimeout(() => {
+      const { password: _password, ...rest } = form;
+      void _password;
+      const draft: Draft = {
+        savedAt: Date.now(),
+        step,
+        form: rest,
+        transcriptLater,
+        citizenshipLater,
+        savedEducationIndices: Array.from(savedEducationIndices),
+        fileNames: {
+          citizenshipProof: citizenshipProof?.name,
+          ieltsCertificate: ieltsCertificate?.name,
+          recommendationLetter: recommendationLetter?.name,
+          transcript: transcript?.name,
+        },
+      };
+      try {
+        window.localStorage.setItem(DRAFT_KEY, JSON.stringify(draft));
+      } catch {
+        // Storage full or blocked (e.g. private browsing) — the form still works, it just won't be saved.
+      }
+    }, 400);
+    return () => clearTimeout(timeout);
+  }, [hydrated, isSubmitted, form, step, transcriptLater, citizenshipLater, savedEducationIndices, citizenshipProof, ieltsCertificate, recommendationLetter, transcript]);
+
+  // ── Warn before leaving mid-application (files and password aren't saved) ──
+  useEffect(() => {
+    if (isSubmitted || step === 0) return;
+    const handler = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    window.addEventListener("beforeunload", handler);
+    return () => window.removeEventListener("beforeunload", handler);
+  }, [isSubmitted, step]);
+
+  // ── Scroll: to the first problem after validation, otherwise to the top on a new step ──
+  useEffect(() => {
+    if (pendingFocus.current) {
+      const key = pendingFocus.current;
+      pendingFocus.current = null;
+      prevStep.current = step;
+      const el = document.getElementById(`f-${key}`);
+      if (!el) return;
+      el.scrollIntoView({ behavior: "smooth", block: "center" });
+      const focusable = el.matches("input, select, textarea")
+        ? el
+        : el.querySelector<HTMLElement>("input, select, textarea, button");
+      focusable?.focus({ preventScroll: true });
+      return;
+    }
+    if (prevStep.current !== step) {
+      prevStep.current = step;
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    }
+  });
+
+  // ── Email: check it isn't already registered ──
+  const checkEmail = useCallback(async (email: string): Promise<EmailStatus> => {
+    const seq = ++emailCheckSeq.current;
+    setEmailCheckStatus("checking");
+    try {
+      const res = await fetch(`/api/apply/check-email?email=${encodeURIComponent(email)}`);
+      const data = await res.json();
+      const status: EmailStatus = data.exists ? "taken" : "available";
+      if (seq === emailCheckSeq.current) setEmailCheckStatus(status);
+      return status;
+    } catch {
+      if (seq === emailCheckSeq.current) setEmailCheckStatus("idle");
+      return "idle";
+    }
+  }, []);
 
   useEffect(() => {
     const email = form.email.trim();
-    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    if (!email || !EMAIL_PATTERN.test(email)) {
+      emailCheckSeq.current++;
       setEmailCheckStatus("idle");
       return;
     }
-
-    setEmailCheckStatus("checking");
-    const timeout = setTimeout(async () => {
-      try {
-        const res = await fetch(`/api/apply/check-email?email=${encodeURIComponent(email)}`);
-        const data = await res.json();
-        setEmailCheckStatus(data.exists ? "taken" : "available");
-      } catch {
-        setEmailCheckStatus("idle");
-      }
-    }, 1500);
-
+    const timeout = setTimeout(() => void checkEmail(email), 500);
     return () => clearTimeout(timeout);
-  }, [form.email]);
+  }, [form.email, checkEmail]);
 
   function set<K extends keyof FormState>(field: K, value: FormState[K]) {
     setForm((prev) => ({ ...prev, [field]: value }));
+    setErrors((prev) => {
+      if (!prev[field as string]) return prev;
+      const next = { ...prev };
+      delete next[field as string];
+      return next;
+    });
   }
 
-  const MAX_UPLOAD_SIZE = 10 * 1024 * 1024;
-  const ALLOWED_UPLOAD_TYPES = [
-    "application/pdf",
-    "application/msword",
-    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-    "image/jpeg",
-    "image/png",
-    "image/webp",
-    "image/heic",
-    "image/heif",
-  ];
-  const DOC_ONLY_UPLOAD_TYPES = [
-    "application/pdf",
-    "application/msword",
-    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-  ];
-  const PDF_ONLY_UPLOAD_TYPES = ["application/pdf"];
+  /** Props wiring a field to its error message, so it's highlighted and can be scrolled to. */
+  function fieldProps(name: string) {
+    return {
+      id: `f-${name}`,
+      error: errors[name],
+      "aria-invalid": errors[name] ? true : undefined,
+    };
+  }
 
   function handleFileSelect(
     e: React.ChangeEvent<HTMLInputElement>,
     setter: (file: File | null) => void,
-    field: "citizenshipProof" | "ieltsCertificate" | "recommendationLetter" | "transcript",
-    allowedTypes: string[] = ALLOWED_UPLOAD_TYPES
+    field: FileField,
+    allowedTypes: string[]
   ) {
     const file = e.target.files?.[0] ?? null;
+    setErrors((prev) => {
+      if (!prev[field]) return prev;
+      const next = { ...prev };
+      delete next[field];
+      return next;
+    });
     if (!file) { setter(null); setFileErrors((prev) => ({ ...prev, [field]: undefined })); return; }
     if (file.size > MAX_UPLOAD_SIZE) {
-      setFileErrors((prev) => ({ ...prev, [field]: "File exceeds the 10MB size limit." }));
+      setFileErrors((prev) => ({ ...prev, [field]: "This file is larger than 10MB. Try a smaller file or a lower-resolution scan." }));
       e.target.value = "";
       setter(null);
       return;
     }
     if (!allowedTypes.includes(file.type)) {
-      setFileErrors((prev) => ({ ...prev, [field]: "Unsupported file type." }));
+      setFileErrors((prev) => ({ ...prev, [field]: "This file type isn't accepted. Check the allowed types above." }));
       e.target.value = "";
       setter(null);
       return;
@@ -250,117 +469,179 @@ export function ApplyWizard({ openIntakeYears }: { openIntakeYears: IntakeYearOp
     setter(file);
   }
 
-  function validateStep(): string | null {
-    switch (step) {
-      case 0:
-        if (!form.category) return "Please select your applicant type.";
-        if (!form.intakeYearId) return "Please select an intake year.";
-        return null;
-      case 1: {
-        if (!form.firstName || !form.lastName || !form.email || !form.password) return "Please complete all required fields.";
-        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email.trim())) return "Please enter a valid email address.";
-        if (emailCheckStatus === "taken") return "An account with this email already exists.";
-        if (emailCheckStatus === "checking") return "Please wait while we check your email address.";
-        if (form.password !== form.confirmPassword) return "Passwords do not match.";
-        if (form.password.length < 8) return "Password must be at least 8 characters.";
-        if (!form.dateOfBirth || !form.gender || !form.maoriPacificaStatus || !form.citizenshipCountry) return "Please complete all required fields.";
+  /** Errors for one step, in the order the fields appear on screen. */
+  function validateStep(key: StepKey, emailStatus: EmailStatus = emailCheckStatus): Errors {
+    const e: Errors = {};
+    const required = (name: keyof FormState, message: string) => {
+      const value = form[name];
+      if (typeof value === "string" && !value.trim()) e[name] = message;
+    };
+
+    switch (key) {
+      case "path":
+        if (!form.category) e.category = "Choose whether you're applying as a domestic or international student.";
+        if (!form.intakeYearId) e.intakeYearId = "Choose the intake you're applying for.";
+        break;
+      case "account":
+        required("firstName", "Enter your first name.");
+        required("lastName", "Enter your last name.");
+        if (!form.email.trim()) e.email = "Enter your email address.";
+        else if (!EMAIL_PATTERN.test(form.email.trim())) e.email = "Enter a valid email address, like name@example.com.";
+        else if (emailStatus === "taken") e.email = "This email is already registered.";
+        if (form.password.length < 8) e.password = form.password ? "Use at least 8 characters." : "Create a password.";
+        break;
+      case "about":
+        required("dateOfBirth", "Enter your date of birth.");
+        required("gender", "Select your gender.");
+        required("maoriPacificaStatus", "Select your Māori / Pacifica status.");
         if (form.category === "DOMESTIC") {
-          if (!form.isNzCitizen) return "Please tell us whether you are a New Zealand citizen.";
-          if (form.isNzCitizen === "NO" && !form.residencyStatus) return "Please select your residency status.";
-          if (form.isNzCitizen === "NO" && form.residencyStatus === "OTHER" && !form.residencyStatusDetails.trim()) return "Please describe your residency status.";
-        }
-        if (fileErrors.citizenshipProof) return "Please resolve the citizenship / residency proof upload error.";
-        if (!citizenshipProof) return "Please upload your citizenship / residency proof.";
-        return null;
-      }
-      case 2:
-        if (form.hasDisabilitySupportNeed && !form.disabilitySupportCategory.trim()) return "Please provide details of your support need.";
-        if (form.hasCriminalConviction && !form.criminalConvictionDetails.trim()) return "Please provide details of your criminal conviction(s).";
-        if (form.hasPendingLegalProceedings && !form.pendingLegalProceedingsDetails.trim()) return "Please provide details of your pending legal proceedings.";
-        return null;
-      case 3:
-        if (!form.address || !form.suburb.trim() || !form.city || !form.country || !form.postcode.trim()) return "Please complete your permanent address, including postcode.";
-        if (form.useAlternativeAddress && (!form.alternativeAddress.trim() || !form.alternativeCity.trim() || !form.alternativeCountry.trim())) {
-          return "Please complete your alternative postal address, or untick the checkbox.";
-        }
-        return null;
-      case 4:
-        if (form.educationHistory.length === 0) return "Please add at least one education history entry.";
-        for (const e of form.educationHistory) {
-          if (!e.institutionName.trim() || !e.country.trim() || !e.yearStarted.trim()) {
-            return "Please complete or remove all education history entries before continuing.";
+          if (!form.isNzCitizen) e.isNzCitizen = "Tell us whether you're a New Zealand citizen.";
+          if (form.isNzCitizen === "NO") {
+            required("residencyStatus", "Select your residency status.");
+            if (form.residencyStatus === "OTHER") required("residencyStatusDetails", "Describe your residency status.");
+            required("citizenshipCountry", "Select your country of citizenship.");
           }
+        } else {
+          required("citizenshipCountry", "Select your country of citizenship.");
+        }
+        if (!citizenshipLater) {
+          if (fileErrors.citizenshipProof) e.citizenshipProof = fileErrors.citizenshipProof;
+          else if (!citizenshipProof) e.citizenshipProof = "Upload your citizenship or residency proof, or choose to send it later.";
+        }
+        break;
+      case "contact":
+        required("address", "Enter your street address.");
+        required("suburb", "Enter your suburb.");
+        required("city", "Enter your city.");
+        required("postcode", "Enter your postcode.");
+        required("country", "Enter your country.");
+        if (form.useAlternativeAddress) {
+          required("alternativeAddress", "Enter the street address, or untick the alternative address box.");
+          required("alternativeCity", "Enter the city.");
+          required("alternativeCountry", "Enter the country.");
+        }
+        break;
+      case "education":
+        if (form.educationHistory.length === 0) e.educationHistory = "Add at least one school or institution.";
+        else if (form.educationHistory.some((x) => !x.institutionName.trim() || !x.country.trim() || !x.yearStarted.trim())) {
+          e.educationHistory = "Each entry needs an institution name, country and year started. Complete or remove the unfinished ones.";
         }
         if (!transcriptLater) {
-          if (fileErrors.transcript) return "Please resolve the academic transcript upload error.";
-          if (!transcript) return "Please upload your academic transcript, or choose to submit it later.";
+          if (fileErrors.transcript) e.transcript = fileErrors.transcript;
+          else if (!transcript) e.transcript = "Upload your academic transcript, or choose to send it later.";
         }
-        return null;
-      case 5:
-        if (!form.englishProficiencyStatus) return "Please select your English proficiency status.";
-        if (form.englishProficiencyStatus === "IELTS_BOOKED" && !form.ieltsTestDate) return "Please provide your IELTS test date.";
+        break;
+      case "english":
+        required("englishProficiencyStatus", "Select your English proficiency status.");
+        if (form.englishProficiencyStatus === "IELTS_BOOKED") required("ieltsTestDate", "Enter your IELTS test date.");
         if (form.englishProficiencyStatus === "IELTS_CERTIFIED") {
-          if (fileErrors.ieltsCertificate) return "Please resolve the IELTS certificate upload error.";
-          if (!ieltsCertificate) return "Please upload your IELTS certificate.";
+          if (fileErrors.ieltsCertificate) e.ieltsCertificate = fileErrors.ieltsCertificate;
+          else if (!ieltsCertificate) e.ieltsCertificate = "Upload your IELTS certificate.";
         }
-        if (form.englishProficiencyStatus === "HANDBOOK_MET" && !form.englishProficiencyDetails.trim()) return "Please provide details.";
-        return null;
-      case 6:
-        if (form.hasPriorAcademicIssues && !form.priorAcademicIssuesDetails.trim()) return "Please provide details of your prior academic issues.";
-        if (form.hasPriorComplaints && !form.priorComplaintsDetails.trim()) return "Please provide details of the complaint(s).";
-        if (form.hasDishonestyAllegations && !form.dishonestyAllegationsDetails.trim()) return "Please provide details of the allegation(s).";
-        return null;
-      case 7:
-        if (fileErrors.recommendationLetter) return "Please resolve the recommendation letter upload error.";
-        for (const e of form.chiropracticExperience) {
-          if (!e.chiropractorName.trim()) {
-            return "Please complete or remove all chiropractic experience entries before continuing.";
-          }
+        if (form.englishProficiencyStatus === "HANDBOOK_MET") required("englishProficiencyDetails", "Tell us which requirement you meet.");
+        break;
+      case "support":
+        if (form.hasDisabilitySupportNeed) required("disabilitySupportCategory", "Tell us about your support need.");
+        if (form.hasCriminalConviction) required("criminalConvictionDetails", "Give details of your conviction(s).");
+        if (form.hasPendingLegalProceedings) required("pendingLegalProceedingsDetails", "Give details of the pending proceedings.");
+        break;
+      case "integrity":
+        if (form.hasPriorAcademicIssues) required("priorAcademicIssuesDetails", "Give details of the academic issues.");
+        if (form.hasPriorComplaints) required("priorComplaintsDetails", "Give details of the complaint(s).");
+        if (form.hasDishonestyAllegations) required("dishonestyAllegationsDetails", "Give details of the allegation(s).");
+        break;
+      case "experience":
+        if (form.chiropracticExperience.some((x) => !x.chiropractorName.trim())) {
+          e.chiropracticExperience = "Enter the chiropractor's name for each entry, or remove the empty ones.";
         }
-        return null;
-      case 8:
-        if (!form.personalStatement.trim()) return "Please write your personal statement.";
-        if (form.personalStatement.trim().split(/\s+/).length > 250) return "Personal statement must be 250 words or fewer.";
-        return null;
-      case 9:
-        if (!form.referralSource) return "Please tell us how you heard about NZCC.";
-        return null;
-      case 10:
-        if (!form.declarationAccepted) return "You must accept the declaration to continue.";
-        if (!form.declarationSignatureName.trim()) return "Please type your full legal name as your signature.";
-        return null;
-      default:
-        return null;
+        if (fileErrors.recommendationLetter) e.recommendationLetter = fileErrors.recommendationLetter;
+        break;
+      case "statement": {
+        const words = form.personalStatement.trim() ? form.personalStatement.trim().split(/\s+/).length : 0;
+        if (!words) e.personalStatement = "Write your personal statement.";
+        else if (words > 250) e.personalStatement = `Shorten your statement to 250 words or fewer (currently ${words}).`;
+        break;
+      }
+      case "general":
+        required("referralSource", "Tell us how you heard about NZCC.");
+        break;
+      case "final":
+        if (!form.declarationAccepted) e.declarationAccepted = "Tick the declaration to confirm your information is true and complete.";
+        required("declarationSignatureName", "Type your full legal name as your signature.");
+        break;
     }
+    return e;
   }
 
-  function next() {
-    const err = validateStep();
-    if (err) { setError(err); return; }
+  function showErrors(e: Errors) {
+    setErrors(e);
+    pendingFocus.current = Object.keys(e)[0] ?? null;
+  }
+
+  async function next() {
     setError("");
+    let emailStatus = emailCheckStatus;
+    // Don't make them wait for the background check: run it now if it hasn't finished.
+    if (stepKey === "account" && EMAIL_PATTERN.test(form.email.trim()) && emailStatus !== "taken" && emailStatus !== "available") {
+      emailStatus = await checkEmail(form.email.trim());
+    }
+    const e = validateStep(stepKey, emailStatus);
+    if (Object.keys(e).length > 0) { showErrors(e); return; }
+    setErrors({});
     setStep((s) => Math.min(s + 1, STEPS.length - 1));
   }
 
   function back() {
     setError("");
+    setErrors({});
     setStep((s) => Math.max(s - 1, 0));
   }
 
-  async function handleSubmit() {
-    const err = validateStep();
-    if (err) { setError(err); return; }
+  function startOver() {
+    if (!window.confirm("Clear your saved application and start again from the beginning?")) return;
+    window.localStorage.removeItem(DRAFT_KEY);
+    setForm(openIntakeYears.length === 1 ? { ...INITIAL_STATE, intakeYearId: openIntakeYears[0].id } : INITIAL_STATE);
+    setCitizenshipProof(null);
+    setIeltsCertificate(null);
+    setRecommendationLetter(null);
+    setTranscript(null);
+    setTranscriptLater(false);
+    setCitizenshipLater(false);
+    setSavedEducationIndices(new Set());
+    setFileErrors({});
+    setErrors({});
     setError("");
+    setRestored(null);
+    setStep(0);
+  }
+
+  async function handleSubmit() {
+    setError("");
+    // Check every step, not just this one: a restored draft may be missing the password or files.
+    for (let i = 0; i < STEPS.length; i++) {
+      const e = validateStep(STEPS[i].key);
+      if (Object.keys(e).length > 0) {
+        if (i !== step) setStep(i);
+        showErrors(e);
+        if (i !== step) setError(`Some details on "${STEPS[i].title}" need your attention.`);
+        return;
+      }
+    }
+    setErrors({});
     setIsLoading(true);
 
+    const isDomestic = form.category === "DOMESTIC";
     const payload = {
       category: form.category, intakeYearId: form.intakeYearId,
-      firstName: form.firstName, lastName: form.lastName, middleName: form.middleName || undefined,
-      preferredFirstName: form.preferredFirstName || undefined, email: form.email, password: form.password,
+      firstName: form.firstName.trim(), lastName: form.lastName.trim(), middleName: form.middleName || undefined,
+      preferredFirstName: form.preferredFirstName || undefined, email: form.email.trim(), password: form.password,
       dateOfBirth: form.dateOfBirth, gender: form.gender, preferredPronouns: form.preferredPronouns || undefined,
-      maoriPacificaStatus: form.maoriPacificaStatus, citizenshipCountry: form.citizenshipCountry,
-      isNzCitizen: form.category === "DOMESTIC" && form.isNzCitizen ? form.isNzCitizen === "YES" : undefined,
-      residencyStatus: form.category === "DOMESTIC" && form.isNzCitizen === "NO" ? form.residencyStatus : undefined,
-      residencyStatusDetails: form.category === "DOMESTIC" && form.isNzCitizen === "NO" && form.residencyStatus === "OTHER" ? form.residencyStatusDetails.trim() : undefined,
+      maoriPacificaStatus: form.maoriPacificaStatus,
+      // NZ citizens aren't asked for their country of citizenship separately.
+      citizenshipCountry: isDomestic && form.isNzCitizen === "YES" ? "New Zealand" : form.citizenshipCountry,
+      isNzCitizen: isDomestic && form.isNzCitizen ? form.isNzCitizen === "YES" : undefined,
+      residencyStatus: isDomestic && form.isNzCitizen === "NO" ? form.residencyStatus : undefined,
+      residencyStatusDetails: isDomestic && form.isNzCitizen === "NO" && form.residencyStatus === "OTHER" ? form.residencyStatusDetails.trim() : undefined,
       hasDisabilitySupportNeed: form.hasDisabilitySupportNeed, disabilitySupportCategory: form.disabilitySupportCategory || undefined,
       hasCriminalConviction: form.hasCriminalConviction, criminalConvictionDetails: form.hasCriminalConviction ? form.criminalConvictionDetails : undefined,
       hasPendingLegalProceedings: form.hasPendingLegalProceedings, pendingLegalProceedingsDetails: form.hasPendingLegalProceedings ? form.pendingLegalProceedingsDetails : undefined,
@@ -395,8 +676,8 @@ export function ApplyWizard({ openIntakeYears }: { openIntakeYears: IntakeYearOp
 
     const formData = new FormData();
     formData.append("payload", JSON.stringify(payload));
-    if (citizenshipProof) formData.append("citizenshipProof", citizenshipProof);
-    if (ieltsCertificate) formData.append("ieltsCertificate", ieltsCertificate);
+    if (citizenshipProof && !citizenshipLater) formData.append("citizenshipProof", citizenshipProof);
+    if (ieltsCertificate && form.englishProficiencyStatus === "IELTS_CERTIFIED") formData.append("ieltsCertificate", ieltsCertificate);
     if (recommendationLetter) formData.append("recommendationLetter", recommendationLetter);
     if (transcript && !transcriptLater) formData.append("transcript", transcript);
 
@@ -406,10 +687,11 @@ export function ApplyWizard({ openIntakeYears }: { openIntakeYears: IntakeYearOp
     setSubmitProgress(null);
 
     if (!res.ok) {
-      setError(res.data?.error ?? "Submission failed. Check your connection and try again.");
+      setError(res.data?.error ?? "Your application wasn't sent. Check your connection and try again — your answers are still here.");
       return;
     }
 
+    window.localStorage.removeItem(DRAFT_KEY);
     setIsSubmitted(true);
   }
 
@@ -451,10 +733,7 @@ export function ApplyWizard({ openIntakeYears }: { openIntakeYears: IntakeYearOp
   }
 
   function addExperienceEntry() {
-    set("chiropracticExperience", [
-      ...form.chiropracticExperience,
-      { chiropractorName: "", status: "OBSERVING" },
-    ]);
+    set("chiropracticExperience", [...form.chiropracticExperience, { chiropractorName: "", status: "OBSERVING" }]);
   }
 
   function updateExperienceEntry(index: number, field: keyof ExperienceEntry, value: string) {
@@ -468,10 +747,11 @@ export function ApplyWizard({ openIntakeYears }: { openIntakeYears: IntakeYearOp
   }
 
   const wordCount = form.personalStatement.trim() ? form.personalStatement.trim().split(/\s+/).length : 0;
+  const errorCount = Object.keys(errors).length;
 
   if (isSubmitted) {
     return (
-      <div className="bg-white rounded-xl shadow-sm px-10 py-14 flex flex-col items-center text-center">
+      <div className="bg-white rounded-xl shadow-sm px-6 sm:px-10 py-12 sm:py-14 flex flex-col items-center text-center">
         <div className="w-16 h-16 rounded-full flex items-center justify-center mb-6" style={{ backgroundColor: "rgba(34,197,94,0.12)" }}>
           <svg className="w-8 h-8" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5} style={{ color: "#22c55e" }}>
             <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
@@ -484,8 +764,14 @@ export function ApplyWizard({ openIntakeYears }: { openIntakeYears: IntakeYearOp
         </p>
         <p className="text-sm text-text-muted max-w-lg leading-relaxed mt-4">
           You can track the progress of your application at any time through the applicant portal, using the
-          email address (<strong>{form.email}</strong>) and password you just set.
+          email address (<strong className="break-all">{form.email}</strong>) and password you just set.
         </p>
+        {(citizenshipLater || transcriptLater) && (
+          <p className="text-sm max-w-lg leading-relaxed mt-4 rounded-lg px-4 py-3" style={{ backgroundColor: "#EEF5F1", color: "#114E3B" }}>
+            You chose to send {[citizenshipLater && "your citizenship / residency proof", transcriptLater && "your academic transcript"].filter(Boolean).join(" and ")} later.
+            You&apos;ll find {citizenshipLater && transcriptLater ? "them" : "it"} under My Tasks when you log in.
+          </p>
+        )}
         <Button onClick={() => router.push("/login?registered=1")} className="mt-8">
           Go to Login
         </Button>
@@ -495,11 +781,30 @@ export function ApplyWizard({ openIntakeYears }: { openIntakeYears: IntakeYearOp
 
   return (
     <div className="flex flex-col gap-4">
+      {restored && (
+        <div role="status" className="rounded-xl px-4 sm:px-5 py-4 text-sm" style={{ backgroundColor: "#EEF5F1", border: "1px solid rgba(17,78,59,0.15)", color: "#114E3B" }}>
+          <p className="font-semibold">Welcome back — we&apos;ve restored your application</p>
+          <p className="text-xs mt-1" style={{ color: "#2f6b55" }}>
+            Saved {new Date(restored.savedAt).toLocaleString("en-NZ", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })} on this device.
+            For your security we don&apos;t save your password, so you&apos;ll be asked to enter it again before you submit.
+          </p>
+          {restored.missingFiles.length > 0 && (
+            <p className="text-xs mt-1" style={{ color: "#2f6b55" }}>
+              Files can&apos;t be saved, so please re-attach: {restored.missingFiles.join(", ")}.
+            </p>
+          )}
+          <div className="flex gap-4 mt-2">
+            <button type="button" onClick={() => setRestored(null)} className="text-xs font-semibold underline">Dismiss</button>
+            <button type="button" onClick={startOver} className="text-xs font-semibold underline" style={{ color: "#a93226" }}>Start over</button>
+          </div>
+        </div>
+      )}
+
       <StepShell stepIndex={step}>
-        {step === 0 && (
+        {stepKey === "path" && (
           <div className="flex flex-col gap-4">
             <p className="text-sm text-text-muted mb-2">Select the option that best describes your application.</p>
-            <div className="grid grid-cols-2 gap-3">
+            <div id="f-category" role="group" aria-label="Applicant type" className="grid grid-cols-2 gap-3">
               {([
                 ["DOMESTIC", "NZ Domestic"],
                 ["INTERNATIONAL", "International"],
@@ -508,12 +813,14 @@ export function ApplyWizard({ openIntakeYears }: { openIntakeYears: IntakeYearOp
                 return (
                   <button
                     key={label}
+                    type="button"
+                    aria-pressed={isSelected}
                     onClick={() => set("category", cat)}
                     className="px-4 py-5 rounded-xl text-sm font-semibold text-left transition-colors"
                     style={{
                       backgroundColor: isSelected ? "#114E3B" : "#F8F8F6",
                       color: isSelected ? "#fff" : "#333",
-                      border: `1.5px solid ${isSelected ? "#114E3B" : "rgba(0,0,0,0.1)"}`,
+                      border: `1.5px solid ${isSelected ? "#114E3B" : errors.category ? "#c0392b" : "rgba(0,0,0,0.1)"}`,
                     }}
                   >
                     {label}
@@ -521,17 +828,18 @@ export function ApplyWizard({ openIntakeYears }: { openIntakeYears: IntakeYearOp
                 );
               })}
             </div>
+            <FieldError name="category" message={errors.category} />
 
             <div className="mt-2">
               {openIntakeYears.length === 0 ? (
                 <>
-                  <label className="text-sm font-semibold text-text mb-1.5 block">Intake year *</label>
+                  <p className="text-sm font-semibold text-text mb-1.5">Intake year *</p>
                   <p className="text-sm" style={{ color: "#c0392b" }}>
                     There are no intakes currently open for applications. Please check back later.
                   </p>
                 </>
               ) : (
-                <Select label="Intake year *" value={form.intakeYearId} onChange={(e) => set("intakeYearId", e.target.value)}>
+                <Select label="Intake year *" {...fieldProps("intakeYearId")} value={form.intakeYearId} onChange={(e) => set("intakeYearId", e.target.value)}>
                   <option value="">Select an intake…</option>
                   {openIntakeYears.map((iy) => (
                     <option key={iy.id} value={iy.id}>{iy.year}</option>
@@ -542,29 +850,39 @@ export function ApplyWizard({ openIntakeYears }: { openIntakeYears: IntakeYearOp
           </div>
         )}
 
-        {step === 1 && (
+        {stepKey === "account" && (
           <div className="flex flex-col gap-4">
-            <div className="grid grid-cols-2 gap-3">
-              <Input label="First / given name *" value={form.firstName} onChange={(e) => set("firstName", e.target.value)} />
-              <Input label="Last / family name *" value={form.lastName} onChange={(e) => set("lastName", e.target.value)} />
-              <Input label="Middle name" value={form.middleName} onChange={(e) => set("middleName", e.target.value)} />
-              <Input label="Preferred first name" value={form.preferredFirstName} onChange={(e) => set("preferredFirstName", e.target.value)} />
+            <p className="text-sm text-text-muted -mt-2">You&apos;ll use these details to log in and track your application.</p>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <Input label="First / given name *" {...fieldProps("firstName")} autoComplete="given-name" value={form.firstName} onChange={(e) => set("firstName", e.target.value)} />
+              <Input label="Last / family name *" {...fieldProps("lastName")} autoComplete="family-name" value={form.lastName} onChange={(e) => set("lastName", e.target.value)} />
+              <Input label="Middle name" id="f-middleName" autoComplete="additional-name" value={form.middleName} onChange={(e) => set("middleName", e.target.value)} />
+              <Input label="Preferred first name" id="f-preferredFirstName" autoComplete="nickname" value={form.preferredFirstName} onChange={(e) => set("preferredFirstName", e.target.value)} />
             </div>
+
             <div className="flex flex-col gap-1.5">
-              <label htmlFor="email-address" className="text-sm font-semibold text-text">Email address *</label>
+              <label htmlFor="f-email" className="text-sm font-semibold text-text">Email address *</label>
               <div className="relative">
                 <input
-                  id="email-address"
+                  id="f-email"
                   type="email"
+                  inputMode="email"
+                  autoComplete="email"
                   value={form.email}
                   onChange={(e) => set("email", e.target.value)}
-                  className="w-full px-4 py-2.5 pr-10 rounded-lg text-sm text-text placeholder:text-text-light focus:outline-none disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+                  onBlur={() => {
+                    const email = form.email.trim();
+                    if (EMAIL_PATTERN.test(email) && emailCheckStatus === "idle") void checkEmail(email);
+                  }}
+                  aria-invalid={errors.email || emailCheckStatus === "taken" ? true : undefined}
+                  aria-describedby="f-email-status"
+                  className="w-full px-4 py-2.5 pr-10 rounded-lg text-sm text-text placeholder:text-text-light focus:outline-none transition-colors"
                   style={{
                     backgroundColor: "#F8F8F6",
-                    border: emailCheckStatus === "taken" ? "1.5px solid #c0392b" : "1.5px solid rgba(0,0,0,0.1)",
+                    border: errors.email || emailCheckStatus === "taken" ? "1.5px solid #c0392b" : "1.5px solid rgba(0,0,0,0.1)",
                   }}
                 />
-                <div className="absolute right-3 top-1/2 -translate-y-1/2">
+                <div className="absolute right-3 top-1/2 -translate-y-1/2" aria-hidden="true">
                   {emailCheckStatus === "checking" && (
                     <svg className="w-4 h-4 animate-spin" viewBox="0 0 24 24" fill="none" style={{ color: "#888" }}>
                       <circle cx="12" cy="12" r="9" stroke="currentColor" strokeWidth="2.5" strokeOpacity="0.25" />
@@ -578,17 +896,56 @@ export function ApplyWizard({ openIntakeYears }: { openIntakeYears: IntakeYearOp
                   )}
                 </div>
               </div>
-              {emailCheckStatus === "taken" && (
-                <p className="text-xs text-red-flag">Email is already registered.</p>
-              )}
+              <div id="f-email-status" aria-live="polite">
+                {emailCheckStatus === "taken" ? (
+                  <p className="text-xs text-red-flag">
+                    This email is already registered. If it&apos;s yours,{" "}
+                    <Link href="/login" className="font-semibold underline">log in</Link> to see your application, or{" "}
+                    <Link href="/forgot-password" className="font-semibold underline">reset your password</Link>.
+                  </p>
+                ) : (
+                  errors.email && <p className="text-xs text-red-flag">{errors.email}</p>
+                )}
+              </div>
             </div>
-            <div className="grid grid-cols-2 gap-3">
-              <Input label="Password *" type="password" value={form.password} onChange={(e) => set("password", e.target.value)} autoComplete="new-password" />
-              <Input label="Confirm password *" type="password" value={form.confirmPassword} onChange={(e) => set("confirmPassword", e.target.value)} autoComplete="new-password" />
+
+            <div className="flex flex-col gap-1.5">
+              <label htmlFor="f-password" className="text-sm font-semibold text-text">Password *</label>
+              <div className="relative">
+                <input
+                  id="f-password"
+                  type={showPassword ? "text" : "password"}
+                  autoComplete="new-password"
+                  value={form.password}
+                  onChange={(e) => set("password", e.target.value)}
+                  aria-invalid={errors.password ? true : undefined}
+                  aria-describedby="f-password-hint"
+                  className="w-full px-4 py-2.5 pr-16 rounded-lg text-sm text-text focus:outline-none transition-colors"
+                  style={{ backgroundColor: "#F8F8F6", border: errors.password ? "1.5px solid #c0392b" : "1.5px solid rgba(0,0,0,0.1)" }}
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((v) => !v)}
+                  aria-pressed={showPassword}
+                  aria-controls="f-password"
+                  className="absolute right-1.5 top-1/2 -translate-y-1/2 px-2.5 py-1.5 text-xs font-semibold rounded"
+                  style={{ color: "#114E3B" }}
+                >
+                  {showPassword ? "Hide" : "Show"}
+                </button>
+              </div>
+              <p id="f-password-hint" className={errors.password ? "text-xs text-red-flag" : "text-xs text-text-muted"}>
+                {errors.password ?? "At least 8 characters."}
+              </p>
             </div>
-            <div className="grid grid-cols-2 gap-3">
-              <Input label="Date of birth *" type="date" value={form.dateOfBirth} onChange={(e) => set("dateOfBirth", e.target.value)} />
-              <Select label="Gender *" value={form.gender} onChange={(e) => set("gender", e.target.value)}>
+          </div>
+        )}
+
+        {stepKey === "about" && (
+          <div className="flex flex-col gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <Input label="Date of birth *" type="date" {...fieldProps("dateOfBirth")} autoComplete="bday" value={form.dateOfBirth} onChange={(e) => set("dateOfBirth", e.target.value)} />
+              <Select label="Gender *" {...fieldProps("gender")} value={form.gender} onChange={(e) => set("gender", e.target.value)}>
                 <option value="">Select…</option>
                 <option value="MALE">Male</option>
                 <option value="FEMALE">Female</option>
@@ -596,102 +953,88 @@ export function ApplyWizard({ openIntakeYears }: { openIntakeYears: IntakeYearOp
                 <option value="OTHER">Other</option>
               </Select>
             </div>
-            <Select label="Preferred pronouns" value={form.preferredPronouns} onChange={(e) => set("preferredPronouns", e.target.value)}>
+            <Select label="Preferred pronouns" id="f-preferredPronouns" value={form.preferredPronouns} onChange={(e) => set("preferredPronouns", e.target.value)}>
               <option value="">Prefer not to say</option>
               <option value="She/Her">She/Her</option>
               <option value="He/Him">He/Him</option>
               <option value="They/Them">They/Them</option>
             </Select>
-            <Select label="Māori / Pacifica status *" value={form.maoriPacificaStatus} onChange={(e) => set("maoriPacificaStatus", e.target.value)}>
+            <Select label="Māori / Pacifica status *" {...fieldProps("maoriPacificaStatus")} value={form.maoriPacificaStatus} onChange={(e) => set("maoriPacificaStatus", e.target.value)}>
               <option value="">Select…</option>
               <option value="NEITHER">Neither</option>
               <option value="MAORI">Māori</option>
               <option value="PACIFICA">Pacifica</option>
               <option value="BOTH">Both</option>
             </Select>
-            <Input label="Country of citizenship *" value={form.citizenshipCountry} onChange={(e) => set("citizenshipCountry", e.target.value)} />
+
             {form.category === "DOMESTIC" && (
+              <Select
+                label="Are you a New Zealand citizen? *"
+                {...fieldProps("isNzCitizen")}
+                value={form.isNzCitizen}
+                onChange={(e) => set("isNzCitizen", e.target.value as FormState["isNzCitizen"])}
+              >
+                <option value="">Select…</option>
+                <option value="YES">Yes</option>
+                <option value="NO">No</option>
+              </Select>
+            )}
+            {form.category === "DOMESTIC" && form.isNzCitizen === "NO" && (
               <>
-                <Select label="Are you a New Zealand citizen? *" value={form.isNzCitizen} onChange={(e) => set("isNzCitizen", e.target.value as FormState["isNzCitizen"])}>
+                <Select label="Residency status *" {...fieldProps("residencyStatus")} value={form.residencyStatus} onChange={(e) => set("residencyStatus", e.target.value)}>
                   <option value="">Select…</option>
-                  <option value="YES">Yes</option>
-                  <option value="NO">No</option>
+                  {RESIDENCY_STATUS_KEYS.map((key) => (
+                    <option key={key} value={key}>{RESIDENCY_STATUS_LABELS[key]}</option>
+                  ))}
                 </Select>
-                {form.isNzCitizen === "NO" && (
-                  <>
-                    <Select label="Residency status *" value={form.residencyStatus} onChange={(e) => set("residencyStatus", e.target.value)}>
-                      <option value="">Select…</option>
-                      {RESIDENCY_STATUS_KEYS.map((key) => (
-                        <option key={key} value={key}>{RESIDENCY_STATUS_LABELS[key]}</option>
-                      ))}
-                    </Select>
-                    {form.residencyStatus === "OTHER" && (
-                      <Input label="Please describe your residency status *" value={form.residencyStatusDetails} onChange={(e) => set("residencyStatusDetails", e.target.value)} />
-                    )}
-                  </>
+                {form.residencyStatus === "OTHER" && (
+                  <Input label="Please describe your residency status *" {...fieldProps("residencyStatusDetails")} value={form.residencyStatusDetails} onChange={(e) => set("residencyStatusDetails", e.target.value)} />
                 )}
               </>
             )}
-            <div>
-              <label className="text-sm font-semibold text-text mb-1.5 block">Citizenship / residency proof *</label>
-              <p className="text-xs text-text-muted mb-2">Passport, birth certificate, whakapapa, or refugee documentation. PDF only · Max 10MB.</p>
-              <input type="file" onChange={(e) => handleFileSelect(e, setCitizenshipProof, "citizenshipProof", PDF_ONLY_UPLOAD_TYPES)} accept=".pdf" className="text-sm" />
-              {fileErrors.citizenshipProof && <p className="text-xs text-red-flag mt-1">{fileErrors.citizenshipProof}</p>}
-            </div>
+            {(form.category !== "DOMESTIC" || form.isNzCitizen === "NO") && (
+              <Select label="Country of citizenship *" {...fieldProps("citizenshipCountry")} value={form.citizenshipCountry} onChange={(e) => set("citizenshipCountry", e.target.value)}>
+                <option value="">Select…</option>
+                {PRIORITY_COUNTRIES.map((c) => (
+                  <option key={c} value={c}>{c}</option>
+                ))}
+                <option disabled>──────────</option>
+                {COUNTRIES.slice(PRIORITY_COUNTRIES.length).map((c) => (
+                  <option key={c} value={c}>{c}</option>
+                ))}
+              </Select>
+            )}
+
+            <UploadOrLater
+              name="citizenshipProof"
+              label="Citizenship / residency proof"
+              hint="Passport, birth certificate, whakapapa, or refugee documentation. A PDF or a clear, well-lit photo (JPG or PNG) · Max 10MB."
+              accept={CITIZENSHIP_PROOF_ACCEPT}
+              file={citizenshipProof}
+              onSelect={(e) => handleFileSelect(e, setCitizenshipProof, "citizenshipProof", CITIZENSHIP_PROOF_MIME_TYPES)}
+              later={citizenshipLater}
+              setLater={(later) => {
+                setCitizenshipLater(later);
+                setErrors(({ citizenshipProof: _ignored, ...rest }) => rest);
+                setFileErrors((prev) => ({ ...prev, citizenshipProof: undefined }));
+              }}
+              laterButton="I'll send my proof later"
+              laterBody="We'll add “Upload your citizenship or residency proof” to your tasks in the student portal, so you can upload it once you have it."
+              error={errors.citizenshipProof ?? fileErrors.citizenshipProof}
+            />
           </div>
         )}
 
-        {step === 2 && (
-          <div className="flex flex-col gap-5">
-            <div>
-              <p className="text-sm font-semibold text-text mb-2">Do you have a disability or learning support need? *</p>
-              <div className="flex gap-3">
-                <label className="flex items-center gap-2 text-sm"><input type="radio" checked={form.hasDisabilitySupportNeed} onChange={() => set("hasDisabilitySupportNeed", true)} /> Yes</label>
-                <label className="flex items-center gap-2 text-sm"><input type="radio" checked={!form.hasDisabilitySupportNeed} onChange={() => set("hasDisabilitySupportNeed", false)} /> No</label>
-              </div>
-              {form.hasDisabilitySupportNeed && (
-                <div className="mt-3">
-                  <Input label="Please provide details" value={form.disabilitySupportCategory} onChange={(e) => set("disabilitySupportCategory", e.target.value)} />
-                </div>
-              )}
-            </div>
-            <div>
-              <p className="text-sm font-semibold text-text mb-2">Do you have any criminal convictions? *</p>
-              <div className="flex gap-3">
-                <label className="flex items-center gap-2 text-sm"><input type="radio" checked={form.hasCriminalConviction} onChange={() => set("hasCriminalConviction", true)} /> Yes</label>
-                <label className="flex items-center gap-2 text-sm"><input type="radio" checked={!form.hasCriminalConviction} onChange={() => { set("hasCriminalConviction", false); set("criminalConvictionDetails", ""); }} /> No</label>
-              </div>
-              {form.hasCriminalConviction && (
-                <div className="mt-3">
-                  <Textarea label="Please provide details *" rows={3} value={form.criminalConvictionDetails} onChange={(e) => set("criminalConvictionDetails", e.target.value)} />
-                </div>
-              )}
-            </div>
-            <div>
-              <p className="text-sm font-semibold text-text mb-2">Do you have any pending legal proceedings? *</p>
-              <div className="flex gap-3">
-                <label className="flex items-center gap-2 text-sm"><input type="radio" checked={form.hasPendingLegalProceedings} onChange={() => set("hasPendingLegalProceedings", true)} /> Yes</label>
-                <label className="flex items-center gap-2 text-sm"><input type="radio" checked={!form.hasPendingLegalProceedings} onChange={() => { set("hasPendingLegalProceedings", false); set("pendingLegalProceedingsDetails", ""); }} /> No</label>
-              </div>
-              {form.hasPendingLegalProceedings && (
-                <div className="mt-3">
-                  <Textarea label="Please provide details *" rows={3} value={form.pendingLegalProceedingsDetails} onChange={(e) => set("pendingLegalProceedingsDetails", e.target.value)} />
-                </div>
-              )}
-            </div>
-          </div>
-        )}
-
-        {step === 3 && (
+        {stepKey === "contact" && (
           <div className="flex flex-col gap-4">
-            <Input label="Phone" type="tel" value={form.phone} onChange={(e) => set("phone", e.target.value)} />
+            <Input label="Phone" type="tel" id="f-phone" inputMode="tel" autoComplete="tel" value={form.phone} onChange={(e) => set("phone", e.target.value)} />
             <p className="text-[11px] font-semibold uppercase tracking-widest mt-2" style={{ color: "#999" }}>Permanent Address</p>
-            <Input label="Street address *" value={form.address} onChange={(e) => set("address", e.target.value)} />
-            <div className="grid grid-cols-2 gap-3">
-              <Input label="Suburb *" value={form.suburb} onChange={(e) => set("suburb", e.target.value)} />
-              <Input label="City *" value={form.city} onChange={(e) => set("city", e.target.value)} />
-              <Input label="Postcode *" value={form.postcode} onChange={(e) => set("postcode", e.target.value)} />
-              <Input label="Country *" value={form.country} onChange={(e) => set("country", e.target.value)} />
+            <Input label="Street address *" {...fieldProps("address")} autoComplete="street-address" value={form.address} onChange={(e) => set("address", e.target.value)} />
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <Input label="Suburb *" {...fieldProps("suburb")} value={form.suburb} onChange={(e) => set("suburb", e.target.value)} />
+              <Input label="City *" {...fieldProps("city")} autoComplete="address-level2" value={form.city} onChange={(e) => set("city", e.target.value)} />
+              <Input label="Postcode *" {...fieldProps("postcode")} autoComplete="postal-code" value={form.postcode} onChange={(e) => set("postcode", e.target.value)} />
+              <Input label="Country *" {...fieldProps("country")} autoComplete="country-name" value={form.country} onChange={(e) => set("country", e.target.value)} />
             </div>
             <label className="flex items-center gap-2 text-sm mt-2">
               <input type="checkbox" checked={form.useAlternativeAddress} onChange={(e) => set("useAlternativeAddress", e.target.checked)} />
@@ -699,40 +1042,41 @@ export function ApplyWizard({ openIntakeYears }: { openIntakeYears: IntakeYearOp
             </label>
             {form.useAlternativeAddress && (
               <div className="flex flex-col gap-3 mt-1">
-                <Input label="Street address" value={form.alternativeAddress} onChange={(e) => set("alternativeAddress", e.target.value)} />
-                <div className="grid grid-cols-2 gap-3">
-                  <Input label="Suburb" value={form.alternativeSuburb} onChange={(e) => set("alternativeSuburb", e.target.value)} />
-                  <Input label="City" value={form.alternativeCity} onChange={(e) => set("alternativeCity", e.target.value)} />
-                  <Input label="Postcode" value={form.alternativePostcode} onChange={(e) => set("alternativePostcode", e.target.value)} />
-                  <Input label="Country" value={form.alternativeCountry} onChange={(e) => set("alternativeCountry", e.target.value)} />
+                <Input label="Street address" {...fieldProps("alternativeAddress")} value={form.alternativeAddress} onChange={(e) => set("alternativeAddress", e.target.value)} />
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <Input label="Suburb" id="f-alternativeSuburb" value={form.alternativeSuburb} onChange={(e) => set("alternativeSuburb", e.target.value)} />
+                  <Input label="City" {...fieldProps("alternativeCity")} value={form.alternativeCity} onChange={(e) => set("alternativeCity", e.target.value)} />
+                  <Input label="Postcode" id="f-alternativePostcode" value={form.alternativePostcode} onChange={(e) => set("alternativePostcode", e.target.value)} />
+                  <Input label="Country" {...fieldProps("alternativeCountry")} value={form.alternativeCountry} onChange={(e) => set("alternativeCountry", e.target.value)} />
                 </div>
               </div>
             )}
           </div>
         )}
 
-        {step === 4 && (
+        {stepKey === "education" && (
           <div className="flex flex-col gap-5">
             <div>
               <p className="text-sm font-semibold text-text mb-2">Have you completed any tertiary education? *</p>
               <div className="flex gap-3">
-                <label className="flex items-center gap-2 text-sm"><input type="radio" checked={form.hasCompletedTertiaryStudy} onChange={() => set("hasCompletedTertiaryStudy", true)} /> Yes</label>
-                <label className="flex items-center gap-2 text-sm"><input type="radio" checked={!form.hasCompletedTertiaryStudy} onChange={() => set("hasCompletedTertiaryStudy", false)} /> No</label>
+                <label className="flex items-center gap-2 text-sm"><input type="radio" name="tertiary" checked={form.hasCompletedTertiaryStudy} onChange={() => set("hasCompletedTertiaryStudy", true)} /> Yes</label>
+                <label className="flex items-center gap-2 text-sm"><input type="radio" name="tertiary" checked={!form.hasCompletedTertiaryStudy} onChange={() => set("hasCompletedTertiaryStudy", false)} /> No</label>
               </div>
             </div>
             <Input
               label="National Student Number (NSN)"
+              id="f-nationalStudentNumber"
               value={form.nationalStudentNumber}
               onChange={(e) => set("nationalStudentNumber", e.target.value)}
             />
 
-            <div>
+            <div id="f-educationHistory">
               <div className="flex items-center justify-between mb-2">
                 <div>
                   <p className="text-[11px] font-semibold uppercase tracking-widest" style={{ color: "#999" }}>Education History *</p>
                   <p className="text-xs text-text-muted mt-0.5">Please list all courses taken.</p>
                 </div>
-                <button onClick={addEducationEntry} className="text-xs font-semibold" style={{ color: "#114E3B" }}>+ Add entry</button>
+                <button type="button" onClick={addEducationEntry} className="text-xs font-semibold px-2 py-1.5" style={{ color: "#114E3B" }}>+ Add entry</button>
               </div>
               {form.educationHistory.length === 0 && <p className="text-xs text-text-muted">Please add at least one entry.</p>}
               <div className="flex flex-col gap-3">
@@ -753,8 +1097,8 @@ export function ApplyWizard({ openIntakeYears }: { openIntakeYears: IntakeYearOp
                           </p>
                         </div>
                         <div className="flex gap-3 flex-shrink-0">
-                          <button onClick={() => editEducationEntry(i)} className="text-xs font-semibold" style={{ color: "#114E3B" }}>Edit</button>
-                          <button onClick={() => removeEducationEntry(i)} className="text-xs" style={{ color: "#c0392b" }}>Remove</button>
+                          <button type="button" onClick={() => editEducationEntry(i)} className="text-xs font-semibold" style={{ color: "#114E3B" }}>Edit</button>
+                          <button type="button" onClick={() => removeEducationEntry(i)} className="text-xs" style={{ color: "#c0392b" }}>Remove</button>
                         </div>
                       </div>
                     );
@@ -762,78 +1106,52 @@ export function ApplyWizard({ openIntakeYears }: { openIntakeYears: IntakeYearOp
                   return (
                     <div key={i} className="p-4 rounded-lg flex flex-col gap-2" style={{ backgroundColor: "#F8F8F6", border: "1px solid rgba(0,0,0,0.06)" }}>
                       <div className="flex items-center justify-between">
-                        <Select value={entry.level} onChange={(e) => updateEducationEntry(i, "level", e.target.value)} className="w-40">
+                        <Select aria-label={`Level for entry ${i + 1}`} value={entry.level} onChange={(e) => updateEducationEntry(i, "level", e.target.value)} className="w-40">
                           <option value="SECONDARY">Secondary</option>
                           <option value="TERTIARY">Tertiary</option>
                         </Select>
-                        <button onClick={() => removeEducationEntry(i)} className="text-xs" style={{ color: "#c0392b" }}>Remove</button>
+                        <button type="button" onClick={() => removeEducationEntry(i)} className="text-xs" style={{ color: "#c0392b" }}>Remove</button>
                       </div>
-                      <Input label="Institution name" value={entry.institutionName} onChange={(e) => updateEducationEntry(i, "institutionName", e.target.value)} />
-                      <div className="grid grid-cols-2 gap-2">
-                        <Input label="Country" value={entry.country} onChange={(e) => updateEducationEntry(i, "country", e.target.value)} />
-                        <Input label="Qualification" value={entry.qualification} onChange={(e) => updateEducationEntry(i, "qualification", e.target.value)} />
-                        <Input label="Year started" type="number" value={entry.yearStarted} onChange={(e) => updateEducationEntry(i, "yearStarted", e.target.value)} />
-                        <Input label="Year completed" type="number" value={entry.yearCompleted} onChange={(e) => updateEducationEntry(i, "yearCompleted", e.target.value)} />
+                      <Input label="Institution name" id={`f-edu-${i}-institution`} value={entry.institutionName} onChange={(e) => updateEducationEntry(i, "institutionName", e.target.value)} />
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        <Input label="Country" id={`f-edu-${i}-country`} value={entry.country} onChange={(e) => updateEducationEntry(i, "country", e.target.value)} />
+                        <Input label="Qualification" id={`f-edu-${i}-qualification`} value={entry.qualification} onChange={(e) => updateEducationEntry(i, "qualification", e.target.value)} />
+                        <Input label="Year started" id={`f-edu-${i}-started`} type="number" inputMode="numeric" value={entry.yearStarted} onChange={(e) => updateEducationEntry(i, "yearStarted", e.target.value)} />
+                        <Input label="Year completed" id={`f-edu-${i}-completed`} type="number" inputMode="numeric" value={entry.yearCompleted} onChange={(e) => updateEducationEntry(i, "yearCompleted", e.target.value)} />
                       </div>
                       <div className="flex justify-end mt-1">
-                        <Button size="sm" onClick={() => saveEducationEntry(i)}>Save</Button>
+                        <Button size="sm" type="button" onClick={() => saveEducationEntry(i)}>Save</Button>
                       </div>
                     </div>
                   );
                 })}
               </div>
+              <FieldError name="educationHistory" message={errors.educationHistory} />
             </div>
 
-            <div>
-              <label htmlFor="apply-transcript" className="text-sm font-semibold text-text mb-1.5 block">Academic transcript</label>
-              <p className="text-xs text-text-muted mb-2">
-                Your most recent academic record, e.g. your NCEA Record of Achievement or university transcript. If you have more than one, combine them into a single file. PDF or Word · Max 10MB.
-              </p>
-              {transcriptLater ? (
-                <div className="rounded-lg px-4 py-3 text-sm" style={{ backgroundColor: "#EEF5F1", color: "#114E3B" }}>
-                  <p className="font-semibold">You&apos;ll submit your transcript later</p>
-                  <p className="text-xs mt-0.5" style={{ color: "#2f6b55" }}>
-                    We&apos;ll add &ldquo;Upload your academic transcript&rdquo; to your tasks in the student portal, so you can upload it once you have it.
-                  </p>
-                  <button type="button" onClick={() => setTranscriptLater(false)} className="text-xs font-semibold underline mt-2">
-                    Upload it now instead
-                  </button>
-                </div>
-              ) : (
-                <div className="flex flex-col gap-3">
-                  <input
-                    id="apply-transcript"
-                    type="file"
-                    onChange={(e) => handleFileSelect(e, setTranscript, "transcript", DOC_ONLY_UPLOAD_TYPES)}
-                    accept=".pdf,.doc,.docx"
-                    className="text-sm"
-                  />
-                  {transcript && !fileErrors.transcript && <p className="text-xs" style={{ color: "#114E3B" }}>Selected: {transcript.name}</p>}
-                  {fileErrors.transcript && <p className="text-xs text-red-flag">{fileErrors.transcript}</p>}
-                  {!transcript && (
-                    <div>
-                      <Button
-                        variant="secondary"
-                        size="sm"
-                        type="button"
-                        onClick={() => {
-                          setTranscriptLater(true);
-                          setFileErrors((prev) => ({ ...prev, transcript: undefined }));
-                        }}
-                      >
-                        I&apos;ll submit my transcript later
-                      </Button>
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
+            <UploadOrLater
+              name="transcript"
+              label="Academic transcript"
+              hint="Your most recent academic record, e.g. your NCEA Record of Achievement or university transcript. If you have more than one, combine them into a single file. PDF or Word · Max 10MB."
+              accept=".pdf,.doc,.docx"
+              file={transcript}
+              onSelect={(e) => handleFileSelect(e, setTranscript, "transcript", DOC_ONLY_UPLOAD_TYPES)}
+              later={transcriptLater}
+              setLater={(later) => {
+                setTranscriptLater(later);
+                setErrors(({ transcript: _ignored, ...rest }) => rest);
+                setFileErrors((prev) => ({ ...prev, transcript: undefined }));
+              }}
+              laterButton="I'll submit my transcript later"
+              laterBody="We'll add “Upload your academic transcript” to your tasks in the student portal, so you can upload it once you have it."
+              error={errors.transcript ?? fileErrors.transcript}
+            />
           </div>
         )}
 
-        {step === 5 && (
+        {stepKey === "english" && (
           <div className="flex flex-col gap-4">
-            <Select label="English proficiency status *" value={form.englishProficiencyStatus} onChange={(e) => set("englishProficiencyStatus", e.target.value)}>
+            <Select label="English proficiency status *" {...fieldProps("englishProficiencyStatus")} value={form.englishProficiencyStatus} onChange={(e) => set("englishProficiencyStatus", e.target.value)}>
               <option value="">Select…</option>
               <option value="FIRST_LANGUAGE">English is my first language</option>
               <option value="IELTS_BOOKED">I have booked an IELTS test</option>
@@ -841,99 +1159,160 @@ export function ApplyWizard({ openIntakeYears }: { openIntakeYears: IntakeYearOp
               <option value="HANDBOOK_MET">I meet a Student Handbook requirement</option>
             </Select>
             {form.englishProficiencyStatus === "IELTS_BOOKED" && (
-              <Input label="IELTS test date" type="date" value={form.ieltsTestDate} onChange={(e) => set("ieltsTestDate", e.target.value)} />
+              <Input label="IELTS test date *" type="date" {...fieldProps("ieltsTestDate")} value={form.ieltsTestDate} onChange={(e) => set("ieltsTestDate", e.target.value)} />
             )}
             {form.englishProficiencyStatus === "IELTS_CERTIFIED" && (
-              <div>
-                <label className="text-sm font-semibold text-text mb-1.5 block">IELTS certificate *</label>
+              <div id="f-ieltsCertificate">
+                <label htmlFor="f-ieltsCertificate-input" className="text-sm font-semibold text-text mb-1.5 block">IELTS certificate *</label>
                 <p className="text-xs text-text-muted mb-2">PDF only · Max 10MB. Certificate must have been issued within the last 2 years.</p>
-                <input type="file" onChange={(e) => handleFileSelect(e, setIeltsCertificate, "ieltsCertificate", PDF_ONLY_UPLOAD_TYPES)} accept=".pdf" className="text-sm" />
-                {fileErrors.ieltsCertificate && <p className="text-xs text-red-flag mt-1">{fileErrors.ieltsCertificate}</p>}
+                <input
+                  id="f-ieltsCertificate-input"
+                  type="file"
+                  onChange={(e) => handleFileSelect(e, setIeltsCertificate, "ieltsCertificate", PDF_ONLY_UPLOAD_TYPES)}
+                  accept=".pdf"
+                  aria-invalid={errors.ieltsCertificate || fileErrors.ieltsCertificate ? true : undefined}
+                  className="text-sm"
+                />
+                {ieltsCertificate && !fileErrors.ieltsCertificate && <p className="text-xs mt-1" style={{ color: "#114E3B" }}>Selected: {ieltsCertificate.name}</p>}
+                <FieldError name="ieltsCertificate" message={errors.ieltsCertificate ?? fileErrors.ieltsCertificate} />
               </div>
             )}
             {form.englishProficiencyStatus === "HANDBOOK_MET" && (
-              <Textarea label="Please provide details" rows={3} value={form.englishProficiencyDetails} onChange={(e) => set("englishProficiencyDetails", e.target.value)} />
+              <Textarea label="Please provide details *" rows={3} {...fieldProps("englishProficiencyDetails")} value={form.englishProficiencyDetails} onChange={(e) => set("englishProficiencyDetails", e.target.value)} />
             )}
           </div>
         )}
 
-        {step === 6 && (
+        {stepKey === "support" && (
+          <div className="flex flex-col gap-5">
+            <p className="text-sm text-text-muted -mt-2">
+              Your answers here are confidential and are only seen by the admissions team. Answering &ldquo;Yes&rdquo; doesn&apos;t mean your application won&apos;t be considered.
+            </p>
+            <div>
+              <p className="text-sm font-semibold text-text mb-2">Do you have a disability or learning support need? *</p>
+              <div className="flex gap-3">
+                <label className="flex items-center gap-2 text-sm"><input type="radio" name="disability" checked={form.hasDisabilitySupportNeed} onChange={() => set("hasDisabilitySupportNeed", true)} /> Yes</label>
+                <label className="flex items-center gap-2 text-sm"><input type="radio" name="disability" checked={!form.hasDisabilitySupportNeed} onChange={() => set("hasDisabilitySupportNeed", false)} /> No</label>
+              </div>
+              {form.hasDisabilitySupportNeed && (
+                <div className="mt-3">
+                  <Input label="Please provide details *" {...fieldProps("disabilitySupportCategory")} value={form.disabilitySupportCategory} onChange={(e) => set("disabilitySupportCategory", e.target.value)} />
+                </div>
+              )}
+            </div>
+            <div>
+              <p className="text-sm font-semibold text-text mb-2">Do you have any criminal convictions? *</p>
+              <div className="flex gap-3">
+                <label className="flex items-center gap-2 text-sm"><input type="radio" name="conviction" checked={form.hasCriminalConviction} onChange={() => set("hasCriminalConviction", true)} /> Yes</label>
+                <label className="flex items-center gap-2 text-sm"><input type="radio" name="conviction" checked={!form.hasCriminalConviction} onChange={() => { set("hasCriminalConviction", false); set("criminalConvictionDetails", ""); }} /> No</label>
+              </div>
+              {form.hasCriminalConviction && (
+                <div className="mt-3">
+                  <Textarea label="Please provide details *" rows={3} {...fieldProps("criminalConvictionDetails")} value={form.criminalConvictionDetails} onChange={(e) => set("criminalConvictionDetails", e.target.value)} />
+                </div>
+              )}
+            </div>
+            <div>
+              <p className="text-sm font-semibold text-text mb-2">Do you have any pending legal proceedings? *</p>
+              <div className="flex gap-3">
+                <label className="flex items-center gap-2 text-sm"><input type="radio" name="proceedings" checked={form.hasPendingLegalProceedings} onChange={() => set("hasPendingLegalProceedings", true)} /> Yes</label>
+                <label className="flex items-center gap-2 text-sm"><input type="radio" name="proceedings" checked={!form.hasPendingLegalProceedings} onChange={() => { set("hasPendingLegalProceedings", false); set("pendingLegalProceedingsDetails", ""); }} /> No</label>
+              </div>
+              {form.hasPendingLegalProceedings && (
+                <div className="mt-3">
+                  <Textarea label="Please provide details *" rows={3} {...fieldProps("pendingLegalProceedingsDetails")} value={form.pendingLegalProceedingsDetails} onChange={(e) => set("pendingLegalProceedingsDetails", e.target.value)} />
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {stepKey === "integrity" && (
           <div className="flex flex-col gap-5">
             <div>
               <p className="text-sm font-semibold text-text mb-2">Have you had any prior academic issues? *</p>
               <div className="flex gap-3">
-                <label className="flex items-center gap-2 text-sm"><input type="radio" checked={form.hasPriorAcademicIssues} onChange={() => set("hasPriorAcademicIssues", true)} /> Yes</label>
-                <label className="flex items-center gap-2 text-sm"><input type="radio" checked={!form.hasPriorAcademicIssues} onChange={() => { set("hasPriorAcademicIssues", false); set("priorAcademicIssuesDetails", ""); }} /> No</label>
+                <label className="flex items-center gap-2 text-sm"><input type="radio" name="academicIssues" checked={form.hasPriorAcademicIssues} onChange={() => set("hasPriorAcademicIssues", true)} /> Yes</label>
+                <label className="flex items-center gap-2 text-sm"><input type="radio" name="academicIssues" checked={!form.hasPriorAcademicIssues} onChange={() => { set("hasPriorAcademicIssues", false); set("priorAcademicIssuesDetails", ""); }} /> No</label>
               </div>
               {form.hasPriorAcademicIssues && (
                 <div className="mt-3">
-                  <Textarea label="Please provide details *" rows={3} value={form.priorAcademicIssuesDetails} onChange={(e) => set("priorAcademicIssuesDetails", e.target.value)} />
+                  <Textarea label="Please provide details *" rows={3} {...fieldProps("priorAcademicIssuesDetails")} value={form.priorAcademicIssuesDetails} onChange={(e) => set("priorAcademicIssuesDetails", e.target.value)} />
                 </div>
               )}
             </div>
             <div>
               <p className="text-sm font-semibold text-text mb-2">Have any complaints been made against you by students or institutions? *</p>
               <div className="flex gap-3">
-                <label className="flex items-center gap-2 text-sm"><input type="radio" checked={form.hasPriorComplaints} onChange={() => set("hasPriorComplaints", true)} /> Yes</label>
-                <label className="flex items-center gap-2 text-sm"><input type="radio" checked={!form.hasPriorComplaints} onChange={() => { set("hasPriorComplaints", false); set("priorComplaintsDetails", ""); }} /> No</label>
+                <label className="flex items-center gap-2 text-sm"><input type="radio" name="complaints" checked={form.hasPriorComplaints} onChange={() => set("hasPriorComplaints", true)} /> Yes</label>
+                <label className="flex items-center gap-2 text-sm"><input type="radio" name="complaints" checked={!form.hasPriorComplaints} onChange={() => { set("hasPriorComplaints", false); set("priorComplaintsDetails", ""); }} /> No</label>
               </div>
               {form.hasPriorComplaints && (
                 <div className="mt-3">
-                  <Textarea label="Please provide details *" rows={3} value={form.priorComplaintsDetails} onChange={(e) => set("priorComplaintsDetails", e.target.value)} />
+                  <Textarea label="Please provide details *" rows={3} {...fieldProps("priorComplaintsDetails")} value={form.priorComplaintsDetails} onChange={(e) => set("priorComplaintsDetails", e.target.value)} />
                 </div>
               )}
             </div>
             <div>
               <p className="text-sm font-semibold text-text mb-2">Have you ever faced allegations of academic dishonesty? *</p>
               <div className="flex gap-3">
-                <label className="flex items-center gap-2 text-sm"><input type="radio" checked={form.hasDishonestyAllegations} onChange={() => set("hasDishonestyAllegations", true)} /> Yes</label>
-                <label className="flex items-center gap-2 text-sm"><input type="radio" checked={!form.hasDishonestyAllegations} onChange={() => { set("hasDishonestyAllegations", false); set("dishonestyAllegationsDetails", ""); }} /> No</label>
+                <label className="flex items-center gap-2 text-sm"><input type="radio" name="dishonesty" checked={form.hasDishonestyAllegations} onChange={() => set("hasDishonestyAllegations", true)} /> Yes</label>
+                <label className="flex items-center gap-2 text-sm"><input type="radio" name="dishonesty" checked={!form.hasDishonestyAllegations} onChange={() => { set("hasDishonestyAllegations", false); set("dishonestyAllegationsDetails", ""); }} /> No</label>
               </div>
               {form.hasDishonestyAllegations && (
                 <div className="mt-3">
-                  <Textarea label="Please provide details *" rows={3} value={form.dishonestyAllegationsDetails} onChange={(e) => set("dishonestyAllegationsDetails", e.target.value)} />
+                  <Textarea label="Please provide details *" rows={3} {...fieldProps("dishonestyAllegationsDetails")} value={form.dishonestyAllegationsDetails} onChange={(e) => set("dishonestyAllegationsDetails", e.target.value)} />
                 </div>
               )}
             </div>
           </div>
         )}
 
-        {step === 7 && (
+        {stepKey === "experience" && (
           <div className="flex flex-col gap-4">
             <p className="text-sm text-text-muted">This section is optional — complete it if you have prior exposure to chiropractic care.</p>
-            <div className="flex items-center justify-between">
-              <p className="text-[11px] font-semibold uppercase tracking-widest" style={{ color: "#999" }}>Chiropractic Experience</p>
-              <button onClick={addExperienceEntry} className="text-xs font-semibold" style={{ color: "#114E3B" }}>+ Add entry</button>
-            </div>
-            {form.chiropracticExperience.length === 0 && <p className="text-xs text-text-muted">No entries added yet.</p>}
-            <div className="flex flex-col gap-3">
+            <div id="f-chiropracticExperience" className="flex flex-col gap-3">
+              <div className="flex items-center justify-between">
+                <p className="text-[11px] font-semibold uppercase tracking-widest" style={{ color: "#999" }}>Chiropractic Experience</p>
+                <button type="button" onClick={addExperienceEntry} className="text-xs font-semibold px-2 py-1.5" style={{ color: "#114E3B" }}>+ Add entry</button>
+              </div>
+              {form.chiropracticExperience.length === 0 && <p className="text-xs text-text-muted">No entries added yet.</p>}
               {form.chiropracticExperience.map((entry, i) => (
                 <div key={i} className="p-4 rounded-lg flex flex-col gap-2" style={{ backgroundColor: "#F8F8F6", border: "1px solid rgba(0,0,0,0.06)" }}>
-                  <div className="flex items-center justify-between">
-                    <Select value={entry.status} onChange={(e) => updateExperienceEntry(i, "status", e.target.value)} className="w-48">
+                  <div className="flex items-center justify-between gap-3">
+                    <Select aria-label={`Experience type for entry ${i + 1}`} value={entry.status} onChange={(e) => updateExperienceEntry(i, "status", e.target.value)} className="w-44">
                       <option value="OBSERVING">Observing</option>
                       <option value="UNDER_CARE">Under care</option>
                     </Select>
-                    <button onClick={() => removeExperienceEntry(i)} className="text-xs" style={{ color: "#c0392b" }}>Remove</button>
+                    <button type="button" onClick={() => removeExperienceEntry(i)} className="text-xs" style={{ color: "#c0392b" }}>Remove</button>
                   </div>
-                  <Input label="Chiropractor name" value={entry.chiropractorName} onChange={(e) => updateExperienceEntry(i, "chiropractorName", e.target.value)} />
+                  <Input label="Chiropractor name" id={`f-exp-${i}-name`} value={entry.chiropractorName} onChange={(e) => updateExperienceEntry(i, "chiropractorName", e.target.value)} />
                 </div>
               ))}
+              <FieldError name="chiropracticExperience" message={errors.chiropracticExperience} />
             </div>
-            <div>
-              <label className="text-sm font-semibold text-text mb-1.5 block">Chiropractor recommendation letter</label>
-              <p className="text-xs text-text-muted mb-2">PDF or Word document · Max 10MB.</p>
-              <input type="file" onChange={(e) => handleFileSelect(e, setRecommendationLetter, "recommendationLetter", DOC_ONLY_UPLOAD_TYPES)} accept=".pdf,.doc,.docx" className="text-sm" />
-              {fileErrors.recommendationLetter && <p className="text-xs text-red-flag mt-1">{fileErrors.recommendationLetter}</p>}
+            <div id="f-recommendationLetter">
+              <label htmlFor="f-recommendationLetter-input" className="text-sm font-semibold text-text mb-1.5 block">Chiropractor recommendation letter</label>
+              <p className="text-xs text-text-muted mb-2">Optional. PDF or Word document · Max 10MB.</p>
+              <input
+                id="f-recommendationLetter-input"
+                type="file"
+                onChange={(e) => handleFileSelect(e, setRecommendationLetter, "recommendationLetter", DOC_ONLY_UPLOAD_TYPES)}
+                accept=".pdf,.doc,.docx"
+                className="text-sm"
+              />
+              {recommendationLetter && !fileErrors.recommendationLetter && <p className="text-xs mt-1" style={{ color: "#114E3B" }}>Selected: {recommendationLetter.name}</p>}
+              <FieldError name="recommendationLetter" message={errors.recommendationLetter ?? fileErrors.recommendationLetter} />
             </div>
           </div>
         )}
 
-        {step === 8 && (
+        {stepKey === "statement" && (
           <div className="flex flex-col gap-2">
             <Textarea
               label="Tell us about yourself and your motivation to study chiropractic *"
               rows={10}
+              {...fieldProps("personalStatement")}
               value={form.personalStatement}
               onChange={(e) => set("personalStatement", e.target.value)}
               placeholder="Around 250 words…"
@@ -945,9 +1324,9 @@ export function ApplyWizard({ openIntakeYears }: { openIntakeYears: IntakeYearOp
           </div>
         )}
 
-        {step === 9 && (
+        {stepKey === "general" && (
           <div className="flex flex-col gap-4">
-            <Select label="How did you hear about NZCC? *" value={form.referralSource} onChange={(e) => set("referralSource", e.target.value)}>
+            <Select label="How did you hear about NZCC? *" {...fieldProps("referralSource")} value={form.referralSource} onChange={(e) => set("referralSource", e.target.value)}>
               <option value="">Select…</option>
               <option value="ADVERTISEMENT">Advertisement</option>
               <option value="CAREER_FAIR">Career fair</option>
@@ -963,16 +1342,16 @@ export function ApplyWizard({ openIntakeYears }: { openIntakeYears: IntakeYearOp
             </Select>
 
             <p className="text-[11px] font-semibold uppercase tracking-widest mt-2" style={{ color: "#999" }}>Next of Kin (optional)</p>
-            <Input label="Full name" value={form.guardianName} onChange={(e) => set("guardianName", e.target.value)} />
-            <div className="grid grid-cols-2 gap-3">
-              <Input label="Email" type="email" value={form.guardianEmail} onChange={(e) => set("guardianEmail", e.target.value)} />
-              <Input label="Phone" type="tel" value={form.guardianPhone} onChange={(e) => set("guardianPhone", e.target.value)} />
+            <Input label="Full name" id="f-guardianName" value={form.guardianName} onChange={(e) => set("guardianName", e.target.value)} />
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <Input label="Email" type="email" id="f-guardianEmail" inputMode="email" value={form.guardianEmail} onChange={(e) => set("guardianEmail", e.target.value)} />
+              <Input label="Phone" type="tel" id="f-guardianPhone" inputMode="tel" value={form.guardianPhone} onChange={(e) => set("guardianPhone", e.target.value)} />
             </div>
-            <Input label="Relationship" value={form.guardianRelation} onChange={(e) => set("guardianRelation", e.target.value)} />
+            <Input label="Relationship" id="f-guardianRelation" value={form.guardianRelation} onChange={(e) => set("guardianRelation", e.target.value)} />
           </div>
         )}
 
-        {step === 10 && (
+        {stepKey === "final" && (
           <div className="flex flex-col gap-4">
             <div className="p-4 rounded-lg text-sm" style={{ backgroundColor: "#F8F8F6" }}>
               <p className="font-semibold mb-1">Privacy Act Notice</p>
@@ -997,21 +1376,31 @@ export function ApplyWizard({ openIntakeYears }: { openIntakeYears: IntakeYearOp
                 and agree to abide by its policies if enrolled.
               </p>
             </div>
-            <label className="flex items-start gap-2 text-sm">
-              <input type="checkbox" checked={form.declarationAccepted} onChange={(e) => set("declarationAccepted", e.target.checked)} className="mt-0.5" />
-              I declare that the information provided in this application is true and complete to the best of my knowledge. *
-            </label>
+            <div id="f-declarationAccepted">
+              <label className="flex items-start gap-2 text-sm">
+                <input
+                  type="checkbox"
+                  checked={form.declarationAccepted}
+                  onChange={(e) => set("declarationAccepted", e.target.checked)}
+                  aria-invalid={errors.declarationAccepted ? true : undefined}
+                  className="mt-0.5"
+                />
+                I declare that the information provided in this application is true and complete to the best of my knowledge. *
+              </label>
+              <FieldError name="declarationAccepted" message={errors.declarationAccepted} />
+            </div>
             <Input
               label="Digital signature — type your full legal name *"
+              {...fieldProps("declarationSignatureName")}
               value={form.declarationSignatureName}
               onChange={(e) => set("declarationSignatureName", e.target.value)}
             />
           </div>
         )}
 
-        {error && (
-          <p className="text-sm text-red-flag bg-red-flag/5 border border-red-flag/20 rounded-lg px-3 py-2 mt-5">
-            {error}
+        {(errorCount > 0 || error) && (
+          <p role="alert" className="text-sm text-red-flag bg-red-flag/5 border border-red-flag/20 rounded-lg px-3 py-2 mt-5">
+            {error || (errorCount === 1 ? "Please fix the highlighted field above." : `Please fix the ${errorCount} highlighted fields above.`)}
           </p>
         )}
 
@@ -1019,20 +1408,26 @@ export function ApplyWizard({ openIntakeYears }: { openIntakeYears: IntakeYearOp
           <div className="mt-5 rounded-lg px-4 py-3" style={{ backgroundColor: "#F8F8F6", border: "1px solid rgba(17,78,59,0.15)" }}>
             <UploadProgress
               progress={submitProgress}
-              fileName={citizenshipProof || ieltsCertificate || recommendationLetter || (transcript && !transcriptLater) ? "your application and documents" : "your application"}
+              fileName={citizenshipProof || ieltsCertificate || recommendationLetter || transcript ? "your application and documents" : "your application"}
               processingLabel="Creating your account…"
             />
           </div>
         )}
 
-        <div className="flex justify-between mt-8">
-          <Button variant="ghost" onClick={back} disabled={step === 0 || isLoading}>Back</Button>
+        <div className="flex justify-between gap-3 mt-8">
+          <Button variant="ghost" type="button" onClick={back} disabled={step === 0 || isLoading}>Back</Button>
           {step === STEPS.length - 1 ? (
-            <Button onClick={handleSubmit} isLoading={isLoading}>Submit Application</Button>
+            <Button type="button" onClick={handleSubmit} isLoading={isLoading}>Submit Application</Button>
           ) : (
-            <Button onClick={next}>Next</Button>
+            <Button type="button" onClick={next}>Next</Button>
           )}
         </div>
+        {hydrated && step > 0 && (
+          <p className="text-[11px] text-center mt-4" style={{ color: "#aaa" }}>
+            Your progress is saved on this device (except your password and files).{" "}
+            <button type="button" onClick={startOver} className="underline">Start over</button>
+          </p>
+        )}
       </StepShell>
     </div>
   );

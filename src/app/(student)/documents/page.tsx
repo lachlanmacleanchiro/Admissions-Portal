@@ -1,6 +1,6 @@
 import { auth } from "@/lib/auth";
 import { redirect } from "next/navigation";
-import { TRANSCRIPT_TASK } from "@/lib/transcripts";
+import { TRANSCRIPT_TASK, CITIZENSHIP_PROOF_TASK, CITIZENSHIP_PROOF_ACCEPT, CITIZENSHIP_PROOF_MIME_TYPES } from "@/lib/signupLaterTasks";
 import Link from "next/link";
 import { prisma } from "@/lib/prisma";
 import { Badge } from "@/components/ui/Badge";
@@ -21,6 +21,7 @@ interface ChecklistItem {
 }
 
 const PDF = { accept: ".pdf", mimeTypes: ["application/pdf"], typeHint: "PDF" };
+const PDF_OR_IMAGE = { accept: CITIZENSHIP_PROOF_ACCEPT, mimeTypes: CITIZENSHIP_PROOF_MIME_TYPES, typeHint: "PDF, JPG or PNG" };
 const PDF_OR_WORD = {
   accept: ".pdf,.doc,.docx",
   mimeTypes: [
@@ -111,13 +112,16 @@ export default async function DocumentsPage() {
   }
 
   const items: ChecklistItem[] = [
-    applicationItem(
+    // If they chose to send it later, the citizenship proof task below covers it instead.
+    ...(latestByType.has("CITIZENSHIP_PROOF") || !application.tasks.some((t) => t.title === CITIZENSHIP_PROOF_TASK.title)
+      ? [applicationItem(
       "CITIZENSHIP_PROOF",
       "Citizenship / residency proof",
-      "A clear scan (not a photo) of your passport, birth certificate, whakapapa or refugee documentation. PDF only.",
+      "Your passport, birth certificate, whakapapa or refugee documentation. A PDF or a clear, well-lit photo (JPG or PNG).",
       true,
-      PDF
-    ),
+      PDF_OR_IMAGE
+    )]
+      : []),
     // If they chose to send it later, the transcript task below covers it instead.
     ...(latestByType.has("ACADEMIC_TRANSCRIPT") || !application.tasks.some((t) => t.title === TRANSCRIPT_TASK.title)
       ? [applicationItem(
