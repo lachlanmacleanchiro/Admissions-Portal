@@ -23,7 +23,6 @@ export interface OfferDetails {
   category: OfferFormCategory;
   academicYear: number;
   depositAmount: number;
-  paymentLink: string | null;
   issuedAt: string;
   issuedBy: string;
   acceptanceDeadline: string | null;
@@ -118,13 +117,6 @@ export function OfferDetailsButton({ applicationId, offer, canManage, depositSta
               <Row label="Sent">{fmt(offer.issuedAt)} by {offer.issuedBy}</Row>
               {offer.acceptanceDeadline && <Row label="Respond by">{fmt(offer.acceptanceDeadline)}</Row>}
               <Row label="Deposit">{formatNzd(offer.depositAmount)}</Row>
-              {offer.paymentLink && (
-                <Row label="Card payment link">
-                  <a href={offer.paymentLink} target="_blank" rel="noopener noreferrer" className="break-all underline" style={{ color: "#114E3B" }}>
-                    {offer.paymentLink}
-                  </a>
-                </Row>
-              )}
             </dl>
           </section>
 

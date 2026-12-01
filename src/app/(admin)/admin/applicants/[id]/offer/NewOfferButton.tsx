@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
+import Link from "next/link";
 import { Button } from "@/components/ui/Button";
 import { Modal } from "@/components/ui/Modal";
 import { DEFAULT_DEPOSIT_AMOUNT, offerResponseOptions, type OfferFormCategory } from "@/lib/offers";
@@ -19,18 +20,17 @@ interface NewOfferButtonProps {
   applicationId: string;
   category: OfferFormCategory;
   defaultAcademicYear: number;
-  /** Card payment link from the most recent domestic offer, to save retyping it. */
-  lastPaymentLink: string | null;
+  /** Whether the deposit card payment link is set in Settings → General. */
+  paymentLinkConfigured: boolean;
   hasPendingOffer: boolean;
 }
 
-export function NewOfferButton({ applicationId, category, defaultAcademicYear, lastPaymentLink, hasPendingOffer }: NewOfferButtonProps) {
+export function NewOfferButton({ applicationId, category, defaultAcademicYear, paymentLinkConfigured, hasPendingOffer }: NewOfferButtonProps) {
   const router = useRouter();
   const [isOpen, setIsOpen] = useState(false);
   const [type, setType] = useState<"CONDITIONAL" | "UNCONDITIONAL">("UNCONDITIONAL");
   const [academicYear, setAcademicYear] = useState(String(defaultAcademicYear));
   const [depositAmount, setDepositAmount] = useState(String(DEFAULT_DEPOSIT_AMOUNT[category]));
-  const [paymentLink, setPaymentLink] = useState(lastPaymentLink ?? "");
   const [deadline, setDeadline] = useState("");
   const [notifyStudent, setNotifyStudent] = useState(true);
   const [selectedStandard, setSelectedStandard] = useState<Set<string>>(new Set());
@@ -62,10 +62,6 @@ export function NewOfferButton({ applicationId, category, defaultAcademicYear, l
       setError("Add at least one condition, or describe the conditions in the notes.");
       return;
     }
-    if (isDomestic && !paymentLink.trim().startsWith("https://")) {
-      setError("Add the card payment link (starting with https://) so the student can pay their deposit.");
-      return;
-    }
 
     setIsLoading(true);
     const res = await fetch(`/api/admin/applicants/${applicationId}/offers`, {
@@ -75,7 +71,6 @@ export function NewOfferButton({ applicationId, category, defaultAcademicYear, l
         type,
         academicYear,
         depositAmount,
-        paymentLink: isDomestic ? paymentLink.trim() : null,
         acceptanceDeadline: deadline || null,
         conditions,
         notes: type === "CONDITIONAL" ? conditionNotes.trim() || null : null,
@@ -119,7 +114,7 @@ export function NewOfferButton({ applicationId, category, defaultAcademicYear, l
             <p className="font-semibold">{isDomestic ? "Domestic" : "International"} response form</p>
             <p className="text-xs mt-0.5" style={{ color: "#2f6b55" }}>
               {isDomestic
-                ? "The student chooses from 4 options, signs, and pays their deposit by card using the link below."
+                ? "The student chooses from 4 options, signs, and pays their deposit by card using the payment link from Settings."
                 : "The student chooses from 3 options, signs, and pays their deposit by wire transfer to the College's ASB account."}
             </p>
           </div>
@@ -162,21 +157,11 @@ export function NewOfferButton({ applicationId, category, defaultAcademicYear, l
             </div>
           </div>
 
-          {isDomestic && (
-            <div>
-              <label htmlFor="offer-link" className="block text-sm font-medium text-text mb-1.5">Card payment link</label>
-              <input
-                id="offer-link"
-                type="url"
-                inputMode="url"
-                placeholder="https://"
-                value={paymentLink}
-                onChange={(e) => setPaymentLink(e.target.value)}
-                className={fieldClass}
-                style={fieldStyle}
-              />
-              <p className="text-xs mt-1" style={{ color: "#999" }}>Shown in Part B when the student accepts.</p>
-            </div>
+          {isDomestic && !paymentLinkConfigured && (
+            <p role="alert" className="rounded-lg px-4 py-3 text-xs" style={{ backgroundColor: "#FDECEA", color: "#a93226" }}>
+              No deposit card payment link is set. Add one in{" "}
+              <Link href="/admin/settings" className="font-semibold underline">Settings → General</Link> before sending a domestic offer.
+            </p>
           )}
 
           {type === "CONDITIONAL" && (

@@ -4,6 +4,7 @@ import { prisma } from "@/lib/prisma";
 import { requirePermission, hasPermission } from "@/lib/permissions";
 import { Badge } from "@/components/ui/Badge";
 import { DEFAULT_DEPOSIT_AMOUNT, OFFER_STATUS_BADGE, OFFER_STATUS_LABELS, formatNzd } from "@/lib/offers";
+import { getDepositPaymentLink } from "@/lib/paymentSettings";
 import { NewOfferButton } from "./NewOfferButton";
 import { OfferDetailsButton, type OfferDetails } from "./OfferDetailsButton";
 
@@ -56,9 +57,7 @@ export default async function ApplicantOfferPage({ params }: { params: Promise<{
   if (!app) notFound();
 
   const canManage = hasPermission(session, "ADVANCE_APPLICATION_STAGE");
-  const lastLinkOffer = app.category === "DOMESTIC"
-    ? await prisma.offer.findFirst({ where: { paymentLink: { not: null } }, orderBy: { issuedAt: "desc" }, select: { paymentLink: true } })
-    : null;
+  const depositPaymentLink = await getDepositPaymentLink();
 
   // The deposit belongs to the application, so it's shown against the latest accepted offer only.
   const acceptedOfferId = app.offers.find((o) => o.responseStatus === "ACCEPTED")?.id;
@@ -72,7 +71,6 @@ export default async function ApplicantOfferPage({ params }: { params: Promise<{
       category,
       academicYear: o.academicYear ?? app.intakeYear.year,
       depositAmount: o.depositAmount ?? DEFAULT_DEPOSIT_AMOUNT[category],
-      paymentLink: o.paymentLink,
       issuedAt: o.issuedAt.toISOString(),
       issuedBy: `${o.issuedBy.firstName} ${o.issuedBy.lastName}`,
       acceptanceDeadline: o.acceptanceDeadline?.toISOString() ?? null,
@@ -100,7 +98,7 @@ export default async function ApplicantOfferPage({ params }: { params: Promise<{
             applicationId={id}
             category={app.category}
             defaultAcademicYear={app.intakeYear.year}
-            lastPaymentLink={lastLinkOffer?.paymentLink ?? null}
+            paymentLinkConfigured={!!depositPaymentLink}
             hasPendingOffer={app.offers.some((o) => o.responseStatus === "PENDING")}
           />
         )}

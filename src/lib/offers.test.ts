@@ -51,3 +51,12 @@ test("deposit amounts format as NZD", () => {
   assert.equal(formatNzd(1000), "NZD $1,000");
   assert.equal(formatNzd(500), "NZD $500");
 });
+
+test("payment link must be https; blank clears it", async () => {
+  const { parsePaymentLink } = await import("./offers");
+  assert.equal(parsePaymentLink("https://pay.example.com/nzcc"), "https://pay.example.com/nzcc");
+  assert.equal(parsePaymentLink("  "), null);
+  assert.equal(parsePaymentLink("http://pay.example.com"), undefined);
+  assert.equal(parsePaymentLink("javascript:alert(1)"), undefined);
+  assert.equal(parsePaymentLink(42), undefined);
+});

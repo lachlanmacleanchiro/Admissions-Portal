@@ -271,6 +271,11 @@ export function OfferResponseForm({
                   <span className="sr-only">(opens in a new tab)</span>
                 </a>
               )}
+              {!paymentLink && (
+                <p className="text-sm rounded-lg px-4 py-3" style={{ backgroundColor: "#FFF8ED", color: "#8a6416" }}>
+                  The card payment link isn&apos;t available right now. Please message the admissions team and they&apos;ll send it to you.
+                </p>
+              )}
             </>
           ) : (
             <>

@@ -3,14 +3,17 @@ import { redirect } from "next/navigation";
 import { prisma } from "@/lib/prisma";
 import { IntakeYearForm } from "./IntakeYearForm";
 import { SettingsNav } from "./SettingsNav";
+import { DepositPaymentLinkForm } from "./DepositPaymentLinkForm";
+import { getDepositPaymentLink } from "@/lib/paymentSettings";
 
 export default async function SettingsPage() {
   const session = await auth();
   if (!session?.user || session.user.role !== "STAFF" || !session.user.isGlobalAdmin) redirect("/admin");
 
-  const [intakeYears, applicationErrors] = await Promise.all([
+  const [intakeYears, applicationErrors, depositPaymentLink] = await Promise.all([
     prisma.intakeYear.findMany({ orderBy: { year: "desc" } }),
     prisma.applicationErrorLog.findMany({ orderBy: { createdAt: "desc" }, take: 50 }),
+    getDepositPaymentLink(),
   ]);
 
   return (
@@ -21,6 +24,11 @@ export default async function SettingsPage() {
       <section>
         <h2 className="font-serif text-lg text-text mb-4">Intake Years</h2>
         <IntakeYearForm intakeYears={intakeYears} />
+      </section>
+
+      <section className="mt-10">
+        <h2 className="font-serif text-lg text-text mb-4">Offers</h2>
+        <DepositPaymentLinkForm initialLink={depositPaymentLink} />
       </section>
 
       <section className="mt-10">

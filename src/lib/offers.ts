@@ -126,3 +126,16 @@ export function isValidSignature(value: unknown): value is string {
     /^data:image\/png;base64,[A-Za-z0-9+/]+=*$/.test(value)
   );
 }
+
+/** Accepts an https URL (returned normalised), "" (meaning clear it → null), or anything else (invalid → undefined). */
+export function parsePaymentLink(value: unknown): string | null | undefined {
+  if (typeof value !== "string") return undefined;
+  const raw = value.trim();
+  if (!raw) return null;
+  try {
+    const url = new URL(raw);
+    return url.protocol === "https:" ? url.toString() : undefined;
+  } catch {
+    return undefined;
+  }
+}

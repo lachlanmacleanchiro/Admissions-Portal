@@ -369,6 +369,8 @@ model AppSettings {
   emailFromName             String?
   resendApiKeyEncrypted     String?
   resendApiKeyLast4         String?
+  // Card payment page for domestic enrolment deposits, shown in Part B of the offer form.
+  depositPaymentLink        String?
   updatedAt                 DateTime @updatedAt
 }
 

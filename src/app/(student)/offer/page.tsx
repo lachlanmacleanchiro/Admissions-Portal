@@ -2,6 +2,7 @@ import { auth } from "@/lib/auth";
 import { redirect } from "next/navigation";
 import Image from "next/image";
 import { prisma } from "@/lib/prisma";
+import { getDepositPaymentLink } from "@/lib/paymentSettings";
 import { Badge } from "@/components/ui/Badge";
 import { OfferConditionCard } from "./OfferConditionCard";
 import { OfferResponseForm } from "./OfferResponseForm";
@@ -114,7 +115,7 @@ export default async function OfferPage() {
             category={category}
             academicYear={academicYear}
             depositAmount={depositAmount}
-            paymentLink={offer.paymentLink}
+            paymentLink={(await getDepositPaymentLink()) ?? offer.paymentLink}
             defaultName={`${application.student.firstName} ${application.student.lastName}`}
             defaultEmail={application.student.email}
           />

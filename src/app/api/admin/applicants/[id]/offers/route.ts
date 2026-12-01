@@ -5,6 +5,7 @@ import { createTimelineEvent } from "@/lib/timeline";
 import { notifyStudentOfOffer } from "@/lib/notifications";
 import { logAudit } from "@/lib/audit";
 import { DEFAULT_DEPOSIT_AMOUNT } from "@/lib/offers";
+import { getDepositPaymentLink } from "@/lib/paymentSettings";
 import { NextRequest, NextResponse } from "next/server";
 
 export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
@@ -62,19 +63,12 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   if (!Number.isInteger(depositAmount) || depositAmount < 0 || depositAmount > 100000) {
     return NextResponse.json({ error: "Enter the deposit as a whole number of dollars." }, { status: 400 });
   }
-  let paymentLink: string | null = null;
-  if (formCategory === "DOMESTIC") {
-    const raw = typeof body.paymentLink === "string" ? body.paymentLink.trim() : "";
-    let parsed: URL | null = null;
-    try {
-      parsed = new URL(raw);
-    } catch {
-      parsed = null;
-    }
-    if (!parsed || parsed.protocol !== "https:") {
-      return NextResponse.json({ error: "Domestic offers need a card payment link starting with https://." }, { status: 400 });
-    }
-    paymentLink = parsed.toString();
+  // Domestic students pay by card through the link in Settings → General; the offer form reads it live.
+  if (formCategory === "DOMESTIC" && !(await getDepositPaymentLink())) {
+    return NextResponse.json(
+      { error: "Set the deposit card payment link in Settings → General before sending a domestic offer." },
+      { status: 400 }
+    );
   }
 
   const targetStage = type === "CONDITIONAL" ? "OFFER_CONDITIONAL" : "OFFER_UNCONDITIONAL";
@@ -94,7 +88,6 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
         formCategory,
         academicYear,
         depositAmount,
-        paymentLink,
         conditions: {
           create: conditions.map((c) => ({
             conditionText: c.conditionText,
