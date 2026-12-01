@@ -10,6 +10,7 @@ import { UploadDocumentButton } from "./UploadDocumentButton";
 
 const DOCUMENT_TYPE_LABELS: Record<string, string> = {
   CITIZENSHIP_PROOF: "Citizenship / residency proof",
+  ACADEMIC_TRANSCRIPT: "Academic transcript",
   IELTS_CERTIFICATE: "IELTS certificate",
   CHIROPRACTOR_RECOMMENDATION: "Recommendation letter",
   TASK_SUBMISSION: "Task upload",

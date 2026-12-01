@@ -171,7 +171,8 @@ export function ApplyWizard({ openIntakeYears }: { openIntakeYears: IntakeYearOp
   const [citizenshipProof, setCitizenshipProof] = useState<File | null>(null);
   const [ieltsCertificate, setIeltsCertificate] = useState<File | null>(null);
   const [recommendationLetter, setRecommendationLetter] = useState<File | null>(null);
-  const [fileErrors, setFileErrors] = useState<{ citizenshipProof?: string; ieltsCertificate?: string; recommendationLetter?: string }>({});
+  const [transcript, setTranscript] = useState<File | null>(null);
+  const [fileErrors, setFileErrors] = useState<{ citizenshipProof?: string; ieltsCertificate?: string; recommendationLetter?: string; transcript?: string }>({});
   const [error, setError] = useState("");
   const [isLoading, setIsLoading] = useState(false);
   // 0–1 while the application and its files upload; null otherwise.
@@ -226,7 +227,7 @@ export function ApplyWizard({ openIntakeYears }: { openIntakeYears: IntakeYearOp
   function handleFileSelect(
     e: React.ChangeEvent<HTMLInputElement>,
     setter: (file: File | null) => void,
-    field: "citizenshipProof" | "ieltsCertificate" | "recommendationLetter",
+    field: "citizenshipProof" | "ieltsCertificate" | "recommendationLetter" | "transcript",
     allowedTypes: string[] = ALLOWED_UPLOAD_TYPES
   ) {
     const file = e.target.files?.[0] ?? null;
@@ -288,6 +289,8 @@ export function ApplyWizard({ openIntakeYears }: { openIntakeYears: IntakeYearOp
             return "Please complete or remove all education history entries before continuing.";
           }
         }
+        if (fileErrors.transcript) return "Please resolve the academic transcript upload error.";
+        if (!transcript) return "Please upload your academic transcript.";
         return null;
       case 5:
         if (!form.englishProficiencyStatus) return "Please select your English proficiency status.";
@@ -391,6 +394,7 @@ export function ApplyWizard({ openIntakeYears }: { openIntakeYears: IntakeYearOp
     if (citizenshipProof) formData.append("citizenshipProof", citizenshipProof);
     if (ieltsCertificate) formData.append("ieltsCertificate", ieltsCertificate);
     if (recommendationLetter) formData.append("recommendationLetter", recommendationLetter);
+    if (transcript) formData.append("transcript", transcript);
 
     setSubmitProgress(0);
     const res = await uploadWithProgress<{ error?: string }>("/api/apply", formData, setSubmitProgress);
@@ -775,6 +779,22 @@ export function ApplyWizard({ openIntakeYears }: { openIntakeYears: IntakeYearOp
                 })}
               </div>
             </div>
+
+            <div>
+              <label htmlFor="apply-transcript" className="text-sm font-semibold text-text mb-1.5 block">Academic transcript *</label>
+              <p className="text-xs text-text-muted mb-2">
+                Your most recent academic record, e.g. your NCEA Record of Achievement or university transcript. If you have more than one, combine them into a single file. PDF or Word · Max 10MB.
+              </p>
+              <input
+                id="apply-transcript"
+                type="file"
+                onChange={(e) => handleFileSelect(e, setTranscript, "transcript", DOC_ONLY_UPLOAD_TYPES)}
+                accept=".pdf,.doc,.docx"
+                className="text-sm"
+              />
+              {transcript && !fileErrors.transcript && <p className="text-xs mt-1" style={{ color: "#114E3B" }}>Selected: {transcript.name}</p>}
+              {fileErrors.transcript && <p className="text-xs text-red-flag mt-1">{fileErrors.transcript}</p>}
+            </div>
           </div>
         )}
 
@@ -966,7 +986,7 @@ export function ApplyWizard({ openIntakeYears }: { openIntakeYears: IntakeYearOp
           <div className="mt-5 rounded-lg px-4 py-3" style={{ backgroundColor: "#F8F8F6", border: "1px solid rgba(17,78,59,0.15)" }}>
             <UploadProgress
               progress={submitProgress}
-              fileName={citizenshipProof || ieltsCertificate || recommendationLetter ? "your application and documents" : "your application"}
+              fileName={citizenshipProof || ieltsCertificate || recommendationLetter || transcript ? "your application and documents" : "your application"}
               processingLabel="Creating your account…"
             />
           </div>

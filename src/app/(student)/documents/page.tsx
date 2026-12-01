@@ -40,6 +40,7 @@ const STATE_DISPLAY: Record<ItemState, { label: string; variant: "muted" | "gold
 
 const DOCUMENT_TYPE_LABELS: Record<string, string> = {
   CITIZENSHIP_PROOF: "Citizenship / residency proof",
+  ACADEMIC_TRANSCRIPT: "Academic transcript",
   IELTS_CERTIFICATE: "IELTS certificate",
   CHIROPRACTOR_RECOMMENDATION: "Recommendation letter",
   TASK_SUBMISSION: "Task upload",
@@ -115,6 +116,13 @@ export default async function DocumentsPage() {
       "A clear scan (not a photo) of your passport, birth certificate, whakapapa or refugee documentation. PDF only.",
       true,
       PDF
+    ),
+    applicationItem(
+      "ACADEMIC_TRANSCRIPT",
+      "Academic transcript",
+      "Your most recent academic record, e.g. NCEA Record of Achievement or university transcript. PDF or Word document.",
+      true,
+      PDF_OR_WORD
     ),
     ...(application.englishProficiencyStatus === "IELTS_CERTIFIED"
       ? [applicationItem("IELTS_CERTIFICATE", "IELTS certificate", "Issued within the last 2 years. PDF only.", true, PDF)]

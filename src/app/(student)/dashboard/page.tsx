@@ -17,6 +17,7 @@ const ATTENTION_COLORS: Record<AttentionTone, string> = {
 
 const DOCUMENT_TYPE_LABELS: Record<string, string> = {
   CITIZENSHIP_PROOF: "Citizenship / residency proof",
+  ACADEMIC_TRANSCRIPT: "Academic transcript",
   IELTS_CERTIFICATE: "IELTS certificate",
   CHIROPRACTOR_RECOMMENDATION: "Chiropractor recommendation letter",
 };

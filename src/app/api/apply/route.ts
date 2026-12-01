@@ -131,14 +131,15 @@ async function handleApply(req: NextRequest) {
     return Response.json({ error: "The selected intake year is no longer open for applications. Please refresh and choose another." }, { status: 400 });
   }
 
-  let citizenshipProof, ieltsCertificate, recommendationLetter;
+  let citizenshipProof, ieltsCertificate, recommendationLetter, transcript;
   try {
     citizenshipProof = await uploadIfPresent(formData.get("citizenshipProof") as File | null, PDF_ONLY_MIME_TYPES);
     ieltsCertificate = await uploadIfPresent(formData.get("ieltsCertificate") as File | null, PDF_ONLY_MIME_TYPES);
     recommendationLetter = await uploadIfPresent(formData.get("recommendationLetter") as File | null, DOC_UPLOAD_MIME_TYPES);
+    transcript = await uploadIfPresent(formData.get("transcript") as File | null, DOC_UPLOAD_MIME_TYPES);
   } catch (err) {
     if (err instanceof Error && err.message === "FILE_TYPE_NOT_ALLOWED") {
-      return Response.json({ error: "Uploaded files must be a PDF (or Word document for the recommendation letter)." }, { status: 400 });
+      return Response.json({ error: "Uploaded files must be a PDF (or Word document for the transcript and recommendation letter)." }, { status: 400 });
     }
     return Response.json({ error: "One or more files exceed the 10MB limit." }, { status: 400 });
   }
@@ -217,6 +218,7 @@ async function handleApply(req: NextRequest) {
       citizenshipProof && { ...citizenshipProof, documentType: "CITIZENSHIP_PROOF" },
       ieltsCertificate && { ...ieltsCertificate, documentType: "IELTS_CERTIFICATE" },
       recommendationLetter && { ...recommendationLetter, documentType: "CHIROPRACTOR_RECOMMENDATION" },
+      transcript && { ...transcript, documentType: "ACADEMIC_TRANSCRIPT" },
     ].filter(Boolean) as (NonNullable<typeof citizenshipProof> & { documentType: string })[];
 
     for (const doc of documentsToCreate) {
