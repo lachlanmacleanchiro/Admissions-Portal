@@ -1,7 +1,7 @@
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { createTimelineEvent } from "@/lib/timeline";
-import { notifyAdminsOfOfferResponse } from "@/lib/notifications";
+import { notifyAdminsOfOfferResponse, sendInternationalDepositInstructions } from "@/lib/notifications";
 import { logAudit } from "@/lib/audit";
 import {
   isValidResponseOption,
@@ -9,6 +9,7 @@ import {
   OFFER_STATUS_FOR_OPTION,
   OFFER_STATUS_LABELS,
   OFFER_STATUS_VERB,
+  DEFAULT_DEPOSIT_AMOUNT,
 } from "@/lib/offers";
 
 /** The student submits their signed offer response form. */
@@ -21,7 +22,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ offerId
 
   const application = await prisma.application.findUnique({
     where: { studentId: session.user.id },
-    select: { id: true, category: true, depositStatus: true },
+    select: { id: true, category: true, depositStatus: true, intakeYear: { select: { year: true } } },
   });
   if (!application) return Response.json({ error: "Not found" }, { status: 404 });
 
@@ -98,6 +99,15 @@ export async function POST(req: Request, { params }: { params: Promise<{ offerId
   });
 
   await notifyAdminsOfOfferResponse(application.id, offer.type, OFFER_STATUS_VERB[status]);
+
+  if (accepting && category === "INTERNATIONAL") {
+    await sendInternationalDepositInstructions(
+      application.id,
+      signedEmail,
+      offer.depositAmount ?? DEFAULT_DEPOSIT_AMOUNT.INTERNATIONAL,
+      offer.academicYear ?? application.intakeYear.year
+    );
+  }
 
   await logAudit({
     applicationId: application.id,

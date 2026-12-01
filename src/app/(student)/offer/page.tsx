@@ -6,6 +6,7 @@ import { getDepositPaymentLink } from "@/lib/paymentSettings";
 import { Badge } from "@/components/ui/Badge";
 import { OfferConditionCard } from "./OfferConditionCard";
 import { OfferResponseForm } from "./OfferResponseForm";
+import { WireTransferDetails } from "./WireTransferDetails";
 import {
   DEFAULT_DEPOSIT_AMOUNT,
   OFFER_STATUS_BADGE,
@@ -14,6 +15,7 @@ import {
   offerFormTitle,
   offerResponseOptions,
   optionForStatus,
+  wireReference,
 } from "@/lib/offers";
 
 function longDate(date: Date) {
@@ -118,6 +120,7 @@ export default async function OfferPage() {
             paymentLink={(await getDepositPaymentLink()) ?? offer.paymentLink}
             defaultName={`${application.student.firstName} ${application.student.lastName}`}
             defaultEmail={application.student.email}
+            paymentReference={wireReference(application.student.firstName, application.student.lastName)}
           />
         ) : (
           <section aria-labelledby="submitted-heading" className="px-4 sm:px-8 py-6 flex flex-col gap-4">
@@ -139,6 +142,18 @@ export default async function OfferPage() {
                   <Badge variant="gold">Awaiting confirmation from the College</Badge>
                 )}
               </div>
+            )}
+
+            {offer.responseStatus === "ACCEPTED" && category === "INTERNATIONAL" && application.depositStatus !== "PAID" && (
+              <details className="rounded-xl px-4 py-3" style={{ border: "1px solid rgba(0,0,0,0.08)" }}>
+                <summary className="text-sm font-semibold cursor-pointer" style={{ color: "#114E3B" }}>Wire transfer instructions</summary>
+                <div className="mt-3">
+                  <WireTransferDetails
+                    amount={formatNzd(depositAmount)}
+                    reference={wireReference(application.student.firstName, application.student.lastName)}
+                  />
+                </div>
+              </details>
             )}
 
             {offer.signedName && (

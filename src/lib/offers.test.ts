@@ -60,3 +60,9 @@ test("payment link must be https; blank clears it", async () => {
   assert.equal(parsePaymentLink("javascript:alert(1)"), undefined);
   assert.equal(parsePaymentLink(42), undefined);
 });
+
+test("wire reference is the student's first and last name", async () => {
+  const { wireReference } = await import("./offers");
+  assert.equal(wireReference("Aroha", "Ngata"), "Aroha Ngata");
+  assert.equal(wireReference(" Mei ", " Lin  Chen "), "Mei Lin Chen");
+});

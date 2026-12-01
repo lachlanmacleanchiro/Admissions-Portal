@@ -139,3 +139,8 @@ export function parsePaymentLink(value: unknown): string | null | undefined {
     return undefined;
   }
 }
+
+/** International students reference their wire transfer with their first and last name. */
+export function wireReference(firstName: string, lastName: string): string {
+  return `${firstName} ${lastName}`.replace(/\s+/g, " ").trim();
+}

@@ -4,8 +4,8 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/Button";
 import { SignaturePad } from "@/components/shared/SignaturePad";
+import { WireTransferDetails } from "./WireTransferDetails";
 import {
-  INTERNATIONAL_BANK_DETAILS,
   formatNzd,
   offerResponseOptions,
   type OfferFormCategory,
@@ -20,6 +20,8 @@ interface OfferResponseFormProps {
   paymentLink: string | null;
   defaultName: string;
   defaultEmail: string;
+  /** Wire transfer reference for international students: their first and last name. */
+  paymentReference: string;
 }
 
 type Errors = Partial<Record<"option" | "signedName" | "signedEmail" | "deposit" | "signature", string>>;
@@ -39,6 +41,7 @@ export function OfferResponseForm({
   paymentLink,
   defaultName,
   defaultEmail,
+  paymentReference,
 }: OfferResponseFormProps) {
   const router = useRouter();
   const options = offerResponseOptions(category, academicYear);
@@ -120,7 +123,7 @@ export function OfferResponseForm({
               <dd style={{ color: "#333" }}>
                 {category === "DOMESTIC"
                   ? `I have paid my ${amount} deposit by card.`
-                  : `I have paid my ${amount} deposit by wire transfer.`}
+                  : `I have paid my ${amount} deposit by wire transfer, with the reference “${paymentReference}”. A copy of the wire instructions will be emailed to you.`}
               </dd>
             </div>
           )}
@@ -279,18 +282,7 @@ export function OfferResponseForm({
             </>
           ) : (
             <>
-              <p className="text-sm leading-relaxed" style={{ color: "#333" }}>
-                Please pay your <strong>{amount}</strong> deposit by international wire transfer to the account below.{" "}
-                <strong>Use your first and last name as the payment reference.</strong>
-              </p>
-              <dl className="rounded-xl p-4 grid grid-cols-1 sm:grid-cols-[auto_1fr] gap-x-6 gap-y-1 sm:gap-y-2 text-sm" style={{ backgroundColor: "#F8F8F6", border: "1px solid rgba(0,0,0,0.06)" }}>
-                {INTERNATIONAL_BANK_DETAILS.map((d) => (
-                  <div key={d.label} className="contents">
-                    <dt className="text-xs sm:text-sm mt-2 sm:mt-0" style={{ color: "#888" }}>{d.label}</dt>
-                    <dd className="font-medium break-words" style={{ color: "#222" }}>{d.value}</dd>
-                  </div>
-                ))}
-              </dl>
+              <WireTransferDetails amount={amount} reference={paymentReference} />
             </>
           )}
 
@@ -306,7 +298,7 @@ export function OfferResponseForm({
               <span>
                 {category === "DOMESTIC"
                   ? `I have paid my ${amount} deposit using the card payment link.`
-                  : `I have paid my ${amount} deposit by wire transfer, using my first and last name as the reference.`}{" "}
+                  : `I have paid my ${amount} deposit by wire transfer, using my first and last name (${paymentReference}) as the reference.`}{" "}
                 <span className="text-red-flag">*</span>
               </span>
             </label>
