@@ -785,7 +785,7 @@ export function ApplyWizard({ openIntakeYears }: { openIntakeYears: IntakeYearOp
         <div role="status" className="rounded-xl px-4 sm:px-5 py-4 text-sm" style={{ backgroundColor: "#EEF5F1", border: "1px solid rgba(17,78,59,0.15)", color: "#114E3B" }}>
           <p className="font-semibold">Welcome back — we&apos;ve restored your application</p>
           <p className="text-xs mt-1" style={{ color: "#2f6b55" }}>
-            Saved {new Date(restored.savedAt).toLocaleString("en-NZ", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })} on this device.
+            {`Saved ${new Date(restored.savedAt).toLocaleString("en-NZ", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })} on this device. `}
             For your security we don&apos;t save your password, so you&apos;ll be asked to enter it again before you submit.
           </p>
           {restored.missingFiles.length > 0 && (
