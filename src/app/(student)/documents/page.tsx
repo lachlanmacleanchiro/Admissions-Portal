@@ -1,5 +1,6 @@
 import { auth } from "@/lib/auth";
 import { redirect } from "next/navigation";
+import { TRANSCRIPT_TASK } from "@/lib/transcripts";
 import Link from "next/link";
 import { prisma } from "@/lib/prisma";
 import { Badge } from "@/components/ui/Badge";
@@ -117,13 +118,16 @@ export default async function DocumentsPage() {
       true,
       PDF
     ),
-    applicationItem(
+    // If they chose to send it later, the transcript task below covers it instead.
+    ...(latestByType.has("ACADEMIC_TRANSCRIPT") || !application.tasks.some((t) => t.title === TRANSCRIPT_TASK.title)
+      ? [applicationItem(
       "ACADEMIC_TRANSCRIPT",
       "Academic transcript",
       "Your most recent academic record, e.g. NCEA Record of Achievement or university transcript. PDF or Word document.",
       true,
       PDF_OR_WORD
-    ),
+    )]
+      : []),
     ...(application.englishProficiencyStatus === "IELTS_CERTIFIED"
       ? [applicationItem("IELTS_CERTIFICATE", "IELTS certificate", "Issued within the last 2 years. PDF only.", true, PDF)]
       : []),

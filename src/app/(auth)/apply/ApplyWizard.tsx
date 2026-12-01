@@ -172,6 +172,8 @@ export function ApplyWizard({ openIntakeYears }: { openIntakeYears: IntakeYearOp
   const [ieltsCertificate, setIeltsCertificate] = useState<File | null>(null);
   const [recommendationLetter, setRecommendationLetter] = useState<File | null>(null);
   const [transcript, setTranscript] = useState<File | null>(null);
+  // Applicants without a transcript to hand can send it later; they get a task for it.
+  const [transcriptLater, setTranscriptLater] = useState(false);
   const [fileErrors, setFileErrors] = useState<{ citizenshipProof?: string; ieltsCertificate?: string; recommendationLetter?: string; transcript?: string }>({});
   const [error, setError] = useState("");
   const [isLoading, setIsLoading] = useState(false);
@@ -289,8 +291,10 @@ export function ApplyWizard({ openIntakeYears }: { openIntakeYears: IntakeYearOp
             return "Please complete or remove all education history entries before continuing.";
           }
         }
-        if (fileErrors.transcript) return "Please resolve the academic transcript upload error.";
-        if (!transcript) return "Please upload your academic transcript.";
+        if (!transcriptLater) {
+          if (fileErrors.transcript) return "Please resolve the academic transcript upload error.";
+          if (!transcript) return "Please upload your academic transcript, or choose to submit it later.";
+        }
         return null;
       case 5:
         if (!form.englishProficiencyStatus) return "Please select your English proficiency status.";
@@ -394,7 +398,7 @@ export function ApplyWizard({ openIntakeYears }: { openIntakeYears: IntakeYearOp
     if (citizenshipProof) formData.append("citizenshipProof", citizenshipProof);
     if (ieltsCertificate) formData.append("ieltsCertificate", ieltsCertificate);
     if (recommendationLetter) formData.append("recommendationLetter", recommendationLetter);
-    if (transcript) formData.append("transcript", transcript);
+    if (transcript && !transcriptLater) formData.append("transcript", transcript);
 
     setSubmitProgress(0);
     const res = await uploadWithProgress<{ error?: string }>("/api/apply", formData, setSubmitProgress);
@@ -781,19 +785,48 @@ export function ApplyWizard({ openIntakeYears }: { openIntakeYears: IntakeYearOp
             </div>
 
             <div>
-              <label htmlFor="apply-transcript" className="text-sm font-semibold text-text mb-1.5 block">Academic transcript *</label>
+              <label htmlFor="apply-transcript" className="text-sm font-semibold text-text mb-1.5 block">Academic transcript</label>
               <p className="text-xs text-text-muted mb-2">
                 Your most recent academic record, e.g. your NCEA Record of Achievement or university transcript. If you have more than one, combine them into a single file. PDF or Word · Max 10MB.
               </p>
-              <input
-                id="apply-transcript"
-                type="file"
-                onChange={(e) => handleFileSelect(e, setTranscript, "transcript", DOC_ONLY_UPLOAD_TYPES)}
-                accept=".pdf,.doc,.docx"
-                className="text-sm"
-              />
-              {transcript && !fileErrors.transcript && <p className="text-xs mt-1" style={{ color: "#114E3B" }}>Selected: {transcript.name}</p>}
-              {fileErrors.transcript && <p className="text-xs text-red-flag mt-1">{fileErrors.transcript}</p>}
+              {transcriptLater ? (
+                <div className="rounded-lg px-4 py-3 text-sm" style={{ backgroundColor: "#EEF5F1", color: "#114E3B" }}>
+                  <p className="font-semibold">You&apos;ll submit your transcript later</p>
+                  <p className="text-xs mt-0.5" style={{ color: "#2f6b55" }}>
+                    We&apos;ll add &ldquo;Upload your academic transcript&rdquo; to your tasks in the student portal, so you can upload it once you have it.
+                  </p>
+                  <button type="button" onClick={() => setTranscriptLater(false)} className="text-xs font-semibold underline mt-2">
+                    Upload it now instead
+                  </button>
+                </div>
+              ) : (
+                <div className="flex flex-col gap-3">
+                  <input
+                    id="apply-transcript"
+                    type="file"
+                    onChange={(e) => handleFileSelect(e, setTranscript, "transcript", DOC_ONLY_UPLOAD_TYPES)}
+                    accept=".pdf,.doc,.docx"
+                    className="text-sm"
+                  />
+                  {transcript && !fileErrors.transcript && <p className="text-xs" style={{ color: "#114E3B" }}>Selected: {transcript.name}</p>}
+                  {fileErrors.transcript && <p className="text-xs text-red-flag">{fileErrors.transcript}</p>}
+                  {!transcript && (
+                    <div>
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        type="button"
+                        onClick={() => {
+                          setTranscriptLater(true);
+                          setFileErrors((prev) => ({ ...prev, transcript: undefined }));
+                        }}
+                      >
+                        I&apos;ll submit my transcript later
+                      </Button>
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           </div>
         )}
@@ -986,7 +1019,7 @@ export function ApplyWizard({ openIntakeYears }: { openIntakeYears: IntakeYearOp
           <div className="mt-5 rounded-lg px-4 py-3" style={{ backgroundColor: "#F8F8F6", border: "1px solid rgba(17,78,59,0.15)" }}>
             <UploadProgress
               progress={submitProgress}
-              fileName={citizenshipProof || ieltsCertificate || recommendationLetter || transcript ? "your application and documents" : "your application"}
+              fileName={citizenshipProof || ieltsCertificate || recommendationLetter || (transcript && !transcriptLater) ? "your application and documents" : "your application"}
               processingLabel="Creating your account…"
             />
           </div>

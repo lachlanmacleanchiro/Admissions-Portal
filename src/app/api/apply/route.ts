@@ -6,6 +6,7 @@ import { sendTemplatedEmail, buildAppUrl } from "@/lib/email";
 import { getStorageProvider } from "@/lib/storage";
 import { logApplicationError } from "@/lib/errorLog";
 import { isResidencyStatus } from "@/lib/residency";
+import { TRANSCRIPT_TASK } from "@/lib/transcripts";
 
 const PDF_ONLY_MIME_TYPES = ["application/pdf"];
 const DOC_UPLOAD_MIME_TYPES = [
@@ -220,6 +221,23 @@ async function handleApply(req: NextRequest) {
       recommendationLetter && { ...recommendationLetter, documentType: "CHIROPRACTOR_RECOMMENDATION" },
       transcript && { ...transcript, documentType: "ACADEMIC_TRANSCRIPT" },
     ].filter(Boolean) as (NonNullable<typeof citizenshipProof> & { documentType: string })[];
+
+    // No transcript yet: give them a task so it stays on their to-do list.
+    if (!transcript) {
+      await tx.task.create({
+        data: {
+          applicationId: application.id,
+          title: TRANSCRIPT_TASK.title,
+          description: TRANSCRIPT_TASK.description,
+          audience: "STUDENT",
+          isRequired: true,
+          requiresDocument: true,
+          requiredDocumentCategory: "DOCUMENT",
+          documentInstructions: TRANSCRIPT_TASK.documentInstructions,
+          assignedById: user.id,
+        },
+      });
+    }
 
     for (const doc of documentsToCreate) {
       await tx.document.create({
