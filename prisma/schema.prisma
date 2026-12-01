@@ -224,6 +224,10 @@ enum OfferResponseStatus {
   PENDING
   ACCEPTED
   DECLINED
+  // Declined, but asked to be reconsidered for this intake if places come up.
+  DEFERRED
+  // Declined, intending to re-apply for the following year.
+  SOFT_DECLINED
   EXPIRED
 }
 
@@ -850,6 +854,17 @@ model Offer {
   respondedAt          DateTime?
   offerLetterReference String?
   notes                String?
+  // Offer response form, configured by staff when the offer is sent.
+  // formCategory picks the domestic (card, 4 options) or international (wire, 3 options) form.
+  formCategory         StudentCategory?
+  academicYear         Int?
+  depositAmount        Int?
+  paymentLink          String?
+  // The student's signed response (respondedAt is the date of signing).
+  signedName           String?
+  signedEmail          String?
+  signatureImage       String?
+  depositAcknowledged  Boolean             @default(false)
   createdAt            DateTime            @default(now())
   updatedAt            DateTime            @updatedAt
 

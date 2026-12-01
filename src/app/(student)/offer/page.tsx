@@ -1,15 +1,23 @@
 import { auth } from "@/lib/auth";
 import { redirect } from "next/navigation";
+import Image from "next/image";
 import { prisma } from "@/lib/prisma";
 import { Badge } from "@/components/ui/Badge";
 import { OfferConditionCard } from "./OfferConditionCard";
-import { OfferResponseButtons } from "./OfferResponseButtons";
-import { PaymentMethodPicker } from "./PaymentMethodPicker";
+import { OfferResponseForm } from "./OfferResponseForm";
+import {
+  DEFAULT_DEPOSIT_AMOUNT,
+  OFFER_STATUS_BADGE,
+  OFFER_STATUS_LABELS,
+  formatNzd,
+  offerFormTitle,
+  offerResponseOptions,
+  optionForStatus,
+} from "@/lib/offers";
 
-const DEPOSIT_METHOD_LABELS: Record<string, string> = {
-  BANK_TRANSFER: "Bank Transfer",
-  CREDIT_CARD: "Credit Card",
-};
+function longDate(date: Date) {
+  return new Date(date).toLocaleDateString("en-NZ", { day: "numeric", month: "long", year: "numeric" });
+}
 
 export default async function OfferPage() {
   const session = await auth();
@@ -17,12 +25,19 @@ export default async function OfferPage() {
 
   const application = await prisma.application.findUnique({
     where: { studentId: session.user.id },
-    select: { id: true, depositStatus: true, depositMethod: true, depositPaidAt: true },
+    select: {
+      id: true,
+      category: true,
+      depositStatus: true,
+      depositPaidAt: true,
+      intakeYear: { select: { year: true } },
+      student: { select: { firstName: true, lastName: true, email: true } },
+    },
   });
   if (!application) return <div className="p-8 text-text-muted">Application not found.</div>;
 
   const offer = await prisma.offer.findFirst({
-    where: { applicationId: application.id },
+    where: { applicationId: application.id, responseStatus: { not: "EXPIRED" } },
     orderBy: { issuedAt: "desc" },
     include: {
       conditions: {
@@ -33,7 +48,7 @@ export default async function OfferPage() {
 
   if (!offer) {
     return (
-      <div className="px-8 py-8 max-w-2xl">
+      <div className="px-4 sm:px-8 py-8 max-w-2xl">
         <p className="text-xs font-semibold tracking-widest uppercase text-text-muted mb-1">Enrolment</p>
         <h1 className="font-serif text-3xl text-text mb-2">Your Offer</h1>
         <p className="text-sm text-text-muted">You don't have an offer yet. Check back once your application has been reviewed.</p>
@@ -41,124 +56,108 @@ export default async function OfferPage() {
     );
   }
 
-  const allConditionsMet = offer.conditions.every((c) => c.status !== "PENDING");
-  const canProceedToPayment = offer.responseStatus === "PENDING" && (offer.type === "UNCONDITIONAL" || allConditionsMet);
+  const category = offer.formCategory ?? application.category;
+  const academicYear = offer.academicYear ?? application.intakeYear.year;
+  const depositAmount = offer.depositAmount ?? DEFAULT_DEPOSIT_AMOUNT[category];
+  const isPending = offer.responseStatus === "PENDING";
+  const chosenOption = optionForStatus(offer.responseStatus);
+  const chosenLabel = offerResponseOptions(category, academicYear).find((o) => o.value === chosenOption)?.label;
 
   return (
-    <div className="px-8 py-8 max-w-2xl">
-      <p className="text-xs font-semibold tracking-widest uppercase text-text-muted mb-1">Enrolment</p>
-      <h1 className="font-serif text-3xl text-text mb-2">Your Offer</h1>
+    <div className="px-0 sm:px-8 py-0 sm:py-8 max-w-3xl">
+      <article className="bg-white sm:rounded-2xl shadow-sm overflow-hidden">
+        {/* Form header */}
+        <header className="flex flex-col sm:flex-row sm:items-center gap-3 sm:gap-5 px-4 sm:px-8 py-5 sm:py-6" style={{ backgroundColor: "#00733F" }}>
+          <Image src="/nzcc-logo-white.png" alt="New Zealand College of Chiropractic" width={130} height={40} className="flex-shrink-0" />
+          <h1 className="text-lg sm:text-2xl leading-snug text-white">{offerFormTitle(category, academicYear)}</h1>
+        </header>
 
-      <div className="bg-white rounded-2xl shadow-sm p-6 mb-6">
-        <div className="flex items-center justify-between mb-3">
-          <h2 className="font-serif text-lg text-text">
-            {offer.type === "CONDITIONAL" ? "Conditional Offer of Place" : "Unconditional Offer of Place"}
-          </h2>
-          <Badge
-            variant={
-              offer.responseStatus === "ACCEPTED"
-                ? "green"
-                : offer.responseStatus === "DECLINED"
-                ? "red"
-                : offer.responseStatus === "EXPIRED"
-                ? "muted"
-                : "gold"
-            }
-          >
-            {offer.responseStatus}
-          </Badge>
+        <div className="px-4 sm:px-8 pt-5 flex flex-wrap items-center gap-x-3 gap-y-1">
+          <span className="text-sm font-semibold" style={{ color: "#222" }}>
+            {offer.type === "CONDITIONAL" ? "Conditional offer of place" : "Unconditional offer of place"}
+          </span>
+          <Badge variant={OFFER_STATUS_BADGE[offer.responseStatus]}>{OFFER_STATUS_LABELS[offer.responseStatus]}</Badge>
         </div>
-
-        {offer.acceptanceDeadline && (
-          <p className="text-sm text-text-muted mb-4">
-            Please respond by <strong>{new Date(offer.acceptanceDeadline).toLocaleDateString("en-NZ", { day: "numeric", month: "long", year: "numeric" })}</strong>.
+        {isPending && offer.acceptanceDeadline && (
+          <p className="px-4 sm:px-8 pt-1 text-sm text-text-muted">
+            Please respond by <strong>{longDate(offer.acceptanceDeadline)}</strong>.
           </p>
         )}
-
-        {offer.notes && <p className="text-sm text-text-muted mb-4">{offer.notes}</p>}
-
-        {offer.conditions.length > 0 && (
-          <div className="mb-5">
-            <p className="text-[11px] font-semibold uppercase tracking-widest mb-3" style={{ color: "#999" }}>Conditions</p>
+        {(offer.conditions.length > 0 || offer.notes) && (
+          <div className="px-4 sm:px-8 pt-5">
+            <p className="text-[11px] font-semibold uppercase tracking-widest mb-3" style={{ color: "#999" }}>
+              {offer.type === "CONDITIONAL" ? "Conditions of your offer" : "Notes from the admissions team"}
+            </p>
+            {offer.notes && (
+              <p
+                className="text-sm leading-relaxed whitespace-pre-line rounded-lg px-4 py-3 mb-3"
+                style={{ backgroundColor: "#FFF8ED", border: "1px solid rgba(199,154,59,0.3)", color: "#5c4510" }}
+              >
+                {offer.notes}
+              </p>
+            )}
             <div className="flex flex-col gap-3">
               {offer.conditions.map((c) => (
                 <OfferConditionCard
                   key={c.id}
-                  condition={{
-                    ...c,
-                    satisfiedAt: c.satisfiedAt ? c.satisfiedAt.toISOString() : null,
-                  }}
-                  canUpload={offer.responseStatus === "PENDING"}
+                  condition={{ ...c, satisfiedAt: c.satisfiedAt ? c.satisfiedAt.toISOString() : null }}
+                  canUpload={isPending || offer.responseStatus === "ACCEPTED"}
                 />
               ))}
             </div>
           </div>
         )}
 
-        {offer.responseStatus === "PENDING" && application.depositStatus !== "PENDING_REVIEW" && (
-          <OfferResponseButtons offerId={offer.id} />
-        )}
-      </div>
+        {isPending ? (
+          <OfferResponseForm
+            offerId={offer.id}
+            category={category}
+            academicYear={academicYear}
+            depositAmount={depositAmount}
+            paymentLink={offer.paymentLink}
+            defaultName={`${application.student.firstName} ${application.student.lastName}`}
+            defaultEmail={application.student.email}
+          />
+        ) : (
+          <section aria-labelledby="submitted-heading" className="px-4 sm:px-8 py-6 flex flex-col gap-4">
+            <h2 id="submitted-heading" className="font-serif text-lg text-text">Your response</h2>
+            {chosenLabel ? (
+              <p className="text-sm rounded-lg px-4 py-3" style={{ backgroundColor: "#EEF5F1", color: "#114E3B" }}>{chosenLabel}</p>
+            ) : (
+              <p className="text-sm text-text-muted">This offer is {OFFER_STATUS_LABELS[offer.responseStatus].toLowerCase()}.</p>
+            )}
 
-      {offer.responseStatus === "PENDING" && canProceedToPayment && (
-        <div className="bg-white rounded-2xl shadow-sm p-6">
-          <h2 className="font-serif text-lg text-text mb-1">Accept Your Offer &amp; Pay Deposit</h2>
+            {offer.responseStatus === "ACCEPTED" && (
+              <div className="flex flex-wrap items-center gap-2 text-sm" style={{ color: "#333" }}>
+                <span>Enrolment deposit ({formatNzd(depositAmount)}):</span>
+                {application.depositStatus === "PAID" ? (
+                  <Badge variant="green">
+                    Received{application.depositPaidAt ? ` ${longDate(application.depositPaidAt)}` : ""}
+                  </Badge>
+                ) : (
+                  <Badge variant="gold">Awaiting confirmation from the College</Badge>
+                )}
+              </div>
+            )}
 
-          {application.depositStatus === "PENDING_REVIEW" ? (
-            <div className="flex items-start gap-3">
-              <div className="w-10 h-10 rounded-full flex items-center justify-center flex-shrink-0" style={{ backgroundColor: "rgba(199,154,59,0.15)" }}>
-                <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5} style={{ color: "#C79A3B" }}>
-                  <circle cx="12" cy="12" r="10" /><path strokeLinecap="round" d="M12 6v6l4 2" />
-                </svg>
-              </div>
-              <div>
-                <div className="flex items-center gap-2 mb-1">
-                  <h3 className="font-serif text-base text-text">Awaiting Confirmation</h3>
-                  <Badge variant="gold">Pending Review</Badge>
-                </div>
-                <p className="text-sm text-text-muted">
-                  We've received confirmation of your bank transfer. Your offer will be accepted once NZCC staff
-                  verify the payment against our bank records.
-                </p>
-              </div>
-            </div>
-          ) : (
-            <>
-              <p className="text-sm text-text-muted mb-5">
-                To accept this offer, pay your enrolment deposit using one of the options below. Paying by credit
-                card accepts your offer immediately; a bank transfer will be confirmed by our staff before your
-                offer is accepted.
-              </p>
-              <PaymentMethodPicker />
-              <p className="text-xs mt-4" style={{ color: "#aaa" }}>
-                This is a demonstration screen. No real payment is processed.
-              </p>
-            </>
-          )}
-        </div>
-      )}
-
-      {offer.responseStatus === "ACCEPTED" && (
-        <div className="bg-white rounded-2xl shadow-sm p-6">
-          <div className="flex items-start gap-3">
-            <div className="w-10 h-10 rounded-full flex items-center justify-center flex-shrink-0" style={{ backgroundColor: "rgba(34,197,94,0.12)" }}>
-              <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5} style={{ color: "#22c55e" }}>
-                <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
-              </svg>
-            </div>
-            <div>
-              <div className="flex items-center gap-2 mb-1">
-                <h3 className="font-serif text-base text-text">Deposit Received</h3>
-                <Badge variant="green">Paid</Badge>
-              </div>
+            {offer.signedName && (
               <p className="text-sm text-text-muted">
-                Paid via {DEPOSIT_METHOD_LABELS[application.depositMethod ?? ""]}
-                {application.depositPaidAt ? ` on ${new Date(application.depositPaidAt).toLocaleDateString("en-NZ", { day: "numeric", month: "long", year: "numeric" })}` : ""}.
+                Signed by <strong className="text-text">{offer.signedName}</strong>
+                {offer.respondedAt ? ` on ${longDate(offer.respondedAt)}` : ""}.
               </p>
-            </div>
-          </div>
-        </div>
-      )}
+            )}
+            {offer.signatureImage && (
+              <div className="rounded-lg p-2 max-w-md" style={{ border: "1px solid rgba(0,0,0,0.1)" }}>
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src={offer.signatureImage} alt={`Signature of ${offer.signedName ?? "the student"}`} className="w-full max-h-32 object-contain" />
+              </div>
+            )}
+            <p className="text-xs" style={{ color: "#888" }}>
+              If you need to change your response, message the admissions team.
+            </p>
+          </section>
+        )}
+      </article>
     </div>
   );
 }

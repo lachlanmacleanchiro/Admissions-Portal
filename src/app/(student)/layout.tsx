@@ -28,7 +28,7 @@ export default async function StudentLayout({ children }: { children: React.Reac
   const unreadMessageCount = application ? await countUnreadForStudent(application.id) : 0;
 
   return (
-    <div className="flex h-screen overflow-hidden">
+    <div className="flex flex-col md:flex-row h-dvh overflow-hidden">
       <StudentSidebar
         firstName={session.user.firstName}
         lastName={session.user.lastName}

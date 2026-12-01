@@ -7,7 +7,6 @@ import { Badge } from "@/components/ui/Badge";
 import { STAGE_STATUS_LABELS, STAGE_DISPLAY_STEPS, STAGE_ORDER, stageDisplayIndex } from "@/lib/stages";
 import { EditApplicantForm } from "./EditApplicantForm";
 import { TaskCompleteCheckbox } from "./TaskCompleteCheckbox";
-import { OfferPanel } from "./OfferPanel";
 import { NotesPanel } from "./NotesPanel";
 import { InterviewReviewPanel } from "./InterviewReviewPanel";
 import { EssayReviewPanel } from "./EssayReviewPanel";
@@ -38,10 +37,6 @@ export default async function ApplicantDetailPage({ params }: { params: Promise<
         include: { assignedTo: { select: { firstName: true, lastName: true } } },
       },
       timelineEvents: { orderBy: { occurredAt: "desc" }, take: 5 },
-      offers: {
-        orderBy: { issuedAt: "desc" },
-        include: { conditions: true },
-      },
       notes: {
         orderBy: { createdAt: "desc" },
         include: { author: { select: { firstName: true, lastName: true } } },
@@ -340,19 +335,6 @@ export default async function ApplicantDetailPage({ params }: { params: Promise<
             ))
           )}
         </div>
-    ) },
-    { id: "offer", node: (
-        <OfferPanel
-          applicationId={id}
-          offers={app.offers.map((o) => ({
-            ...o,
-            issuedAt: o.issuedAt.toISOString(),
-            acceptanceDeadline: o.acceptanceDeadline ? o.acceptanceDeadline.toISOString() : null,
-          }))}
-          canManage={canAdvance}
-          depositStatus={app.depositStatus}
-          depositMethod={app.depositMethod}
-        />
     ) },
     { id: "interview", node: showInterview ? (
           <InterviewReviewPanel

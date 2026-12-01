@@ -21,6 +21,7 @@ export function ApplicantTabs({ applicationId, showDocuments, showCommunications
     { href: base, label: "Overview" },
     { href: `${base}/tasks`, label: "Tasks" },
     ...(showDocuments ? [{ href: `${base}/documents`, label: "Documents" }] : []),
+    { href: `${base}/offer`, label: "Offer" },
     ...(showCommunications ? [{ href: `${base}/communications`, label: "Communications", badge: unreadMessages }] : []),
     { href: `${base}/timeline`, label: "Audit Log" },
     { href: `${base}/consideration`, label: "Consideration Summary" },

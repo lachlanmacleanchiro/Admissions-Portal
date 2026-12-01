@@ -186,11 +186,22 @@ ${ctaButton("{{applicantUrl}}", "View application")}`,
   OFFER_ISSUED: {
     name: "Offer Issued",
     description: "Sent to a student when an offer of place is issued.",
-    subject: "You have received an offer from NZCC",
+    subject: "Congratulations, {{firstName}} — you've been offered a place at NZCC",
     bodyHtml: `<p>Kia ora {{firstName}},</p>
-<p>Congratulations — you have received a <strong style="color:#00733F;">{{offerType}}</strong> offer of place.</p>
+<p style="font-size:18px; color:#00733F; font-weight:600;">Congratulations!</p>
+<p>On behalf of the Admissions Committee, we're delighted to offer you a <strong style="color:#00733F;">{{offerType}}</strong> place in the Bachelor of Chiropractic programme at the New Zealand College of Chiropractic for the {{academicYear}} academic year.</p>
+<p>This offer recognises the effort, passion and potential you showed throughout your application, interview and essay. We're excited by the prospect of welcoming you into our community and supporting you on your journey to becoming a chiropractor.</p>
+<p><strong>What to do next</strong></p>
+<ol style="padding-left:20px; margin:0 0 16px;">
+<li style="margin-bottom:6px;">Log in to the NZCC student portal at <a href="{{loginUrl}}" style="color:#00733F;">{{loginUrl}}</a> using the email address this message was sent to ({{studentEmail}}) and your portal password.</li>
+<li style="margin-bottom:6px;">Select <strong>My Offer</strong> from the menu to read your offer{{conditionsHint}}.</li>
+<li style="margin-bottom:6px;">Choose your response, sign the form with your finger or mouse, and submit it. If you're accepting, the form also explains how to pay your enrolment deposit to secure your place.</li>
+</ol>
 <p>{{deadlineText}}</p>
-${ctaButton("{{portalUrl}}", "View your offer")}`,
+${ctaButton("{{portalUrl}}", "View my offer")}
+<p>If you've forgotten your password, use the "Forgot password" link on the login page. If you have any questions about your offer, reply to the admissions team through the portal's messages — we're happy to help.</p>
+<p>Congratulations once again. We look forward to welcoming you to the College.</p>
+<p>Ngā mihi nui,<br/>The Admissions Team<br/>New Zealand College of Chiropractic</p>`,
   },
   OFFER_RESPONSE_ADMIN: {
     name: "Student Responded to Offer",
@@ -243,11 +254,11 @@ ${ctaButton("{{applicantUrl}}", "View application")}`,
 ${ctaButton("{{applicantUrl}}", "Review application")}`,
   },
   BANK_TRANSFER_APPROVED: {
-    name: "Bank Transfer Approved",
-    description: "Sent to a student when staff confirm their bank transfer and accept their offer.",
+    name: "Deposit Confirmed",
+    description: "Sent to a student when staff confirm their enrolment deposit has been received.",
     subject: "Your deposit has been confirmed",
     bodyHtml: `<p>Kia ora {{firstName}},</p>
-<p>We've confirmed your bank transfer and your offer of place has now been accepted. Welcome to NZCC!</p>
+<p>We've received your enrolment deposit and your place at the College is confirmed. Welcome to NZCC!</p>
 ${ctaButton("{{portalUrl}}", "View your application")}`,
   },
 };

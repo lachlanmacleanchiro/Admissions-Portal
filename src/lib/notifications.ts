@@ -159,23 +159,28 @@ export async function notifyStudentOfApplicationDeclined(
 export async function notifyStudentOfOffer(
   applicationId: string,
   offerType: OfferType,
-  acceptanceDeadline: Date | null
+  acceptanceDeadline: Date | null,
+  academicYear?: number | null
 ): Promise<void> {
   try {
     if (!(await isEmailNotificationsEnabled())) return;
 
     const application = await prisma.application.findUnique({
       where: { id: applicationId },
-      select: { student: { select: { email: true, firstName: true } } },
+      select: { student: { select: { email: true, firstName: true } }, intakeYear: { select: { year: true } } },
     });
     if (!application) return;
 
     await sendTemplatedEmail("OFFER_ISSUED", application.student.email, {
       firstName: application.student.firstName,
+      studentEmail: application.student.email,
       offerType: formatOfferType(offerType),
+      academicYear: String(academicYear ?? application.intakeYear.year),
+      conditionsHint: offerType === "CONDITIONAL" ? ", including the conditions you'll need to meet" : "",
       deadlineText: acceptanceDeadline
-        ? `Please respond by ${acceptanceDeadline.toLocaleDateString("en-NZ")}.`
+        ? `Please respond by <strong>${acceptanceDeadline.toLocaleDateString("en-NZ", { day: "numeric", month: "long", year: "numeric" })}</strong>.`
         : "",
+      loginUrl: buildAppUrl("/login"),
       portalUrl: buildAppUrl("/offer"),
     });
   } catch (err) {
@@ -186,7 +191,8 @@ export async function notifyStudentOfOffer(
 export async function notifyAdminsOfOfferResponse(
   applicationId: string,
   offerType: OfferType,
-  accepted: boolean
+  /** Past tense, e.g. "accepted", "declined". */
+  responseVerb: string
 ): Promise<void> {
   try {
     if (!(await isEmailNotificationsEnabled())) return;
@@ -217,7 +223,7 @@ export async function notifyAdminsOfOfferResponse(
       recipients.map((r) =>
         sendTemplatedEmail("OFFER_RESPONSE_ADMIN", r.email, {
           studentName,
-          responseVerb: accepted ? "accepted" : "declined",
+          responseVerb,
           offerType: formatOfferType(offerType),
           applicantUrl,
         })

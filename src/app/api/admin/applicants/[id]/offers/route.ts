@@ -4,6 +4,7 @@ import { permissionGuard } from "@/lib/permissions";
 import { createTimelineEvent } from "@/lib/timeline";
 import { notifyStudentOfOffer } from "@/lib/notifications";
 import { logAudit } from "@/lib/audit";
+import { DEFAULT_DEPOSIT_AMOUNT } from "@/lib/offers";
 import { NextRequest, NextResponse } from "next/server";
 
 export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
@@ -31,7 +32,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   const type: string = body.type;
   const acceptanceDeadline: string | null = body.acceptanceDeadline ?? null;
   const offerLetterReference: string | null = body.offerLetterReference ?? null;
-  const notes: string | null = body.notes ?? null;
+  const notes: string | null = typeof body.notes === "string" && body.notes.trim() ? body.notes.trim().slice(0, 5000) : null;
   const notifyStudent: boolean = body.notifyStudent ?? true;
   const conditions: { conditionText: string; isStandard?: boolean }[] = Array.isArray(body.conditions)
     ? body.conditions
@@ -40,17 +41,48 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   if (type !== "CONDITIONAL" && type !== "UNCONDITIONAL") {
     return NextResponse.json({ error: "Invalid offer type" }, { status: 400 });
   }
-  if (type === "CONDITIONAL" && conditions.length === 0) {
-    return NextResponse.json({ error: "Conditional offers require at least one condition" }, { status: 400 });
+  if (type === "CONDITIONAL" && conditions.length === 0 && !notes) {
+    return NextResponse.json({ error: "Conditional offers need at least one condition or notes describing them." }, { status: 400 });
   }
 
-  const application = await prisma.application.findUnique({ where: { id }, select: { id: true, currentStage: true } });
+  const application = await prisma.application.findUnique({
+    where: { id },
+    select: { id: true, currentStage: true, category: true, intakeYear: { select: { year: true } } },
+  });
   if (!application) return NextResponse.json({ error: "Not found" }, { status: 404 });
+
+  // Response form settings. The form (options + payment method) follows the student's category.
+  const formCategory = application.category;
+  const academicYear = body.academicYear == null || body.academicYear === "" ? application.intakeYear.year : Number(body.academicYear);
+  if (!Number.isInteger(academicYear) || academicYear < 2000 || academicYear > 2100) {
+    return NextResponse.json({ error: "Enter a valid academic year." }, { status: 400 });
+  }
+  const depositAmount =
+    body.depositAmount == null || body.depositAmount === "" ? DEFAULT_DEPOSIT_AMOUNT[formCategory] : Number(body.depositAmount);
+  if (!Number.isInteger(depositAmount) || depositAmount < 0 || depositAmount > 100000) {
+    return NextResponse.json({ error: "Enter the deposit as a whole number of dollars." }, { status: 400 });
+  }
+  let paymentLink: string | null = null;
+  if (formCategory === "DOMESTIC") {
+    const raw = typeof body.paymentLink === "string" ? body.paymentLink.trim() : "";
+    let parsed: URL | null = null;
+    try {
+      parsed = new URL(raw);
+    } catch {
+      parsed = null;
+    }
+    if (!parsed || parsed.protocol !== "https:") {
+      return NextResponse.json({ error: "Domestic offers need a card payment link starting with https://." }, { status: 400 });
+    }
+    paymentLink = parsed.toString();
+  }
 
   const targetStage = type === "CONDITIONAL" ? "OFFER_CONDITIONAL" : "OFFER_UNCONDITIONAL";
   const shouldAdvanceStage = application.currentStage !== targetStage;
 
-  const [offer] = await prisma.$transaction([
+  // A new offer replaces any earlier one still waiting on the student.
+  const [, offer] = await prisma.$transaction([
+    prisma.offer.updateMany({ where: { applicationId: id, responseStatus: "PENDING" }, data: { responseStatus: "EXPIRED" } }),
     prisma.offer.create({
       data: {
         applicationId: id,
@@ -59,6 +91,10 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
         acceptanceDeadline: acceptanceDeadline ? new Date(acceptanceDeadline) : null,
         offerLetterReference,
         notes,
+        formCategory,
+        academicYear,
+        depositAmount,
+        paymentLink,
         conditions: {
           create: conditions.map((c) => ({
             conditionText: c.conditionText,
@@ -92,7 +128,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     createdById: session!.user.id,
   });
 
-  if (notifyStudent) await notifyStudentOfOffer(id, offer.type, offer.acceptanceDeadline);
+  if (notifyStudent) await notifyStudentOfOffer(id, offer.type, offer.acceptanceDeadline, offer.academicYear);
 
   await logAudit({
     applicationId: id,

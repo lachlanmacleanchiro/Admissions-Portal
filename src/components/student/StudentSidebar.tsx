@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { signOut } from "next-auth/react";
@@ -144,10 +145,55 @@ export function StudentSidebar({ firstName, lastName, pendingTaskCount, unreadMe
     },
   ];
 
+  const pathname = usePathname();
+  // Below md the sidebar becomes a slide-out menu opened from a top bar.
+  const [mobileOpen, setMobileOpen] = useState(false);
+  useEffect(() => setMobileOpen(false), [pathname]);
+  useEffect(() => {
+    if (!mobileOpen) return;
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setMobileOpen(false);
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [mobileOpen]);
+  const totalBadges = pendingTaskCount + unreadMessageCount;
+
   return (
-    <aside className="w-56 flex-shrink-0 flex flex-col h-full" style={{ backgroundColor: "#114E3B" }}>
+    <>
+    {/* Mobile top bar */}
+    <div className="md:hidden flex items-center justify-between px-4 py-3 flex-shrink-0" style={{ backgroundColor: "#114E3B" }}>
+      <Link href="/dashboard">
+        <Image src="/nzcc-logo-white.png" alt="New Zealand College of Chiropractic" width={112} height={35} />
+      </Link>
+      <button
+        type="button"
+        onClick={() => setMobileOpen(true)}
+        aria-label="Open menu"
+        aria-expanded={mobileOpen}
+        aria-controls="student-nav"
+        className="relative w-11 h-11 -mr-2 flex items-center justify-center rounded-lg text-white"
+      >
+        <svg className="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2} aria-hidden="true">
+          <path strokeLinecap="round" d="M4 6h16M4 12h16M4 18h16" />
+        </svg>
+        {totalBadges > 0 && (
+          <span className="absolute top-2 right-2 w-2.5 h-2.5 rounded-full" style={{ backgroundColor: "#C79A3B" }} aria-hidden="true" />
+        )}
+      </button>
+    </div>
+    {mobileOpen && (
+      <div className="md:hidden fixed inset-0 z-40 bg-black/40" onClick={() => setMobileOpen(false)} aria-hidden="true" />
+    )}
+    <aside
+      id="student-nav"
+      className={[
+        "w-64 md:w-56 flex-shrink-0 flex-col h-full",
+        "md:flex md:static",
+        mobileOpen ? "flex fixed inset-y-0 left-0 z-50 shadow-xl" : "hidden",
+      ].join(" ")}
+      style={{ backgroundColor: "#114E3B" }}
+    >
       {/* Logo */}
-      <div className="px-5 pt-6 pb-5" style={{ borderBottom: "1px solid rgba(255,255,255,0.1)" }}>
+      <div className="px-5 pt-6 pb-5 flex items-start justify-between" style={{ borderBottom: "1px solid rgba(255,255,255,0.1)" }}>
         <Link href="/dashboard">
           <Image
             src="/nzcc-logo-white.png"
@@ -156,6 +202,16 @@ export function StudentSidebar({ firstName, lastName, pendingTaskCount, unreadMe
             height={46}
           />
         </Link>
+        <button
+          type="button"
+          onClick={() => setMobileOpen(false)}
+          aria-label="Close menu"
+          className="md:hidden w-9 h-9 -mr-2 -mt-1 flex items-center justify-center rounded-lg text-white/80"
+        >
+          <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2} aria-hidden="true">
+            <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
+          </svg>
+        </button>
       </div>
 
       {/* Nav */}
@@ -189,5 +245,6 @@ export function StudentSidebar({ firstName, lastName, pendingTaskCount, unreadMe
         </div>
       </div>
     </aside>
+    </>
   );
 }
