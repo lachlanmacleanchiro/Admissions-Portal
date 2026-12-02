@@ -98,7 +98,7 @@ export function renderMarkdown(markdown: string, options: RenderOptions = {}): s
     if (!list) return;
     const tag = list.ordered ? "ol" : "ul";
     html.push(
-      `<${tag} style="margin:0 0 14px 0; padding-left:22px;">${list.items
+      `<${tag} style="margin:0 0 14px 0; padding-left:22px; list-style-type:${list.ordered ? "decimal" : "disc"};">${list.items
         .map((item) => `<li style="margin:0 0 4px 0;">${renderInline(item, options)}</li>`)
         .join("")}</${tag}>`
     );

@@ -251,7 +251,7 @@ export function DocumentTemplateManager({ templates }: { templates: DocumentTemp
               {isOfferLetter && (
                 <p className="text-xs mb-2" style={{ color: "#888" }}>
                   The NZCC letterhead (logo and footer) is added automatically. Use <strong>Image</strong> to add a signature or other images.{" "}
-                  {"{{conditions}}"} becomes the offer&apos;s conditions and notes, and is left out of unconditional offers.
+                  {"{{conditions}} becomes the offer's conditions and notes, and is left out of unconditional offers."}
                 </p>
               )}
               <MarkdownEditor
