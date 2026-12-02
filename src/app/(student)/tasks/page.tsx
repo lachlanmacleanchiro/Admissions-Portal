@@ -4,6 +4,8 @@ import { prisma } from "@/lib/prisma";
 import { Badge } from "@/components/ui/Badge";
 import { SubTabs } from "@/components/ui/SubTabs";
 import Link from "next/link";
+import { getLiveInterview } from "@/lib/liveInterview";
+import { InterviewTaskCard } from "@/components/student/InterviewTaskCard";
 
 export default async function TasksPage({ searchParams }: { searchParams: Promise<{ view?: string }> }) {
   const { view } = await searchParams;
@@ -29,6 +31,7 @@ export default async function TasksPage({ searchParams }: { searchParams: Promis
     .filter((t) => t.status === "APPROVED")
     .sort((a, b) => (b.reviewedAt ?? b.updatedAt).getTime() - (a.reviewedAt ?? a.updatedAt).getTime());
   const tasks = showArchived ? archivedTasks : activeTasks;
+  const interview = await getLiveInterview(application.id);
 
   return (
     <div className="px-8 py-8 max-w-2xl">
@@ -38,17 +41,25 @@ export default async function TasksPage({ searchParams }: { searchParams: Promis
       <SubTabs
         label="Task status"
         tabs={[
-          { href: "/tasks", label: "Active", count: activeTasks.length, active: !showArchived },
+          { href: "/tasks", label: "Active", count: activeTasks.length + (interview ? 1 : 0), active: !showArchived },
           { href: "/tasks?view=archived", label: "Archived", count: archivedTasks.length, active: showArchived },
         ]}
       />
 
+      {!showArchived && interview && (
+        <div className="mb-4">
+          <InterviewTaskCard sendId={interview.sendId} when={interview.when} zoomLink={interview.zoomLink} location={interview.location} />
+        </div>
+      )}
+
       {tasks.length === 0 ? (
+        showArchived || !interview ? (
         <div className="bg-white rounded-2xl shadow-sm py-16 px-6 text-center text-sm" style={{ color: "#999" }}>
           {showArchived
             ? "No completed tasks yet. Tasks move here once the admissions team approves them."
             : "You're up to date. No tasks need your attention right now."}
         </div>
+        ) : null
       ) : (
         <div className="bg-white rounded-2xl shadow-sm overflow-hidden">
           {tasks.map((task, i) => {

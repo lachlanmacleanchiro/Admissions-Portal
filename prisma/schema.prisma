@@ -728,6 +728,8 @@ model DocumentSend {
   icsUid        String?
   cancelledAt   DateTime?
   cancelledById String?
+  // True when the applicant cancelled it from their portal ("Can't make it?").
+  cancelledByStudent Boolean           @default(false)
   sentToEmail   String
   sentById      String
   sentBy        User                @relation("DocumentSendSentBy", fields: [sentById], references: [id])

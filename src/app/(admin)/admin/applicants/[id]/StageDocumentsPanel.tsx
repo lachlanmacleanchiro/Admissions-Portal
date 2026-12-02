@@ -37,6 +37,8 @@ interface PastSend {
   sentByName: string;
   /** Set when staff cancelled the interview this invite booked. */
   cancelledAt: string | null;
+  /** The applicant cancelled from their portal. */
+  cancelledByStudent: boolean;
 }
 
 interface StageDocumentsPanelProps {
@@ -279,7 +281,9 @@ export function StageDocumentsPanel({
               </p>
               <p className="text-xs mt-0.5" style={{ color: isCancelled ? "#B91C1C" : lastSend ? "#114E3B" : "#C79A3B" }}>
                 {isCancelled
-                  ? `Cancelled ${formatSentAt(lastSend!.cancelledAt!)} · the applicant was emailed`
+                  ? lastSend!.cancelledByStudent
+                    ? `The student cancelled this interview on ${formatSentAt(lastSend!.cancelledAt!)}`
+                    : `Cancelled ${formatSentAt(lastSend!.cancelledAt!)} · the applicant was emailed`
                   : lastSend
                     ? `Sent ${formatSentAt(lastSend.sentAt)} by ${lastSend.sentByName}`
                     : "Not sent yet"}

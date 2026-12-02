@@ -1,5 +1,7 @@
 ﻿import { auth } from "@/lib/auth";
 import { redirect } from "next/navigation";
+import { getLiveInterview } from "@/lib/liveInterview";
+import { InterviewTaskCard } from "@/components/student/InterviewTaskCard";
 import { prisma } from "@/lib/prisma";
 import { countUnreadForStudent } from "@/lib/studentInbox";
 import { ProgressTracker } from "@/components/student/ProgressTracker";
@@ -125,7 +127,7 @@ export default async function DashboardPage() {
     return <div className="p-8 text-text-muted">Application not found.</div>;
   }
 
-  const unreadCount = await countUnreadForStudent(application.id);
+  const [unreadCount, interview] = await Promise.all([countUnreadForStudent(application.id), getLiveInterview(application.id)]);
   const stageIndex = stageDisplayIndex(application.currentStage);
   const attentionItems = buildAttentionItems({
     tasks: application.tasks,
@@ -140,6 +142,12 @@ export default async function DashboardPage() {
       <h1 className="font-serif text-4xl text-text mb-2">
         Kia ora, {session.user.firstName}
       </h1>
+
+      {interview && (
+        <div className="mt-5">
+          <InterviewTaskCard sendId={interview.sendId} when={interview.when} zoomLink={interview.zoomLink} location={interview.location} />
+        </div>
+      )}
 
       {/* Needs your attention */}
       {attentionItems.length > 0 ? (
