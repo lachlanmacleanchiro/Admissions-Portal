@@ -6,6 +6,7 @@ import { logAudit } from "@/lib/audit";
 import { sendEmail, buildAppUrl } from "@/lib/email";
 import { renderMarkdown } from "@/lib/markdown";
 import { findUnresolvedVariables } from "@/lib/documentTemplates";
+import { buildIcs, findZoomLink, interviewStartMs } from "@/lib/ics";
 import { NextRequest, NextResponse } from "next/server";
 
 // Sends a staff-reviewed document to the applicant. Nothing in the stage flow
@@ -16,7 +17,16 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   const guard = permissionGuard(session, "SEND_MESSAGES");
   if (guard) return guard;
 
-  const { templateId, subject, bodyMarkdown } = await req.json();
+  const { templateId, subject, bodyMarkdown, editorSubject, editorBody, fieldValues } = await req.json();
+  // Only plain string values are kept; they're shown back to staff on the next send.
+  const savedFields =
+    fieldValues && typeof fieldValues === "object"
+      ? Object.fromEntries(
+          Object.entries(fieldValues)
+            .filter(([k, v]) => /^\w{1,64}$/.test(k) && typeof v === "string" && v.trim())
+            .map(([k, v]) => [k, String(v).trim().slice(0, 500)])
+        )
+      : null;
   if (!subject?.trim() || !bodyMarkdown?.trim()) {
     return NextResponse.json({ error: "Subject and body are required." }, { status: 400 });
   }
@@ -31,7 +41,12 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
 
   const application = await prisma.application.findUnique({
     where: { id },
-    select: { id: true, currentStage: true, student: { select: { email: true } } },
+    select: {
+      id: true,
+      currentStage: true,
+      student: { select: { email: true } },
+      interviewReview: { select: { interviewDate: true } },
+    },
   });
   if (!application) return NextResponse.json({ error: "Not found" }, { status: 404 });
 
@@ -42,11 +57,43 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     return NextResponse.json({ error: "This template no longer exists." }, { status: 404 });
   }
 
+  // Interview invites carry a calendar invite (.ics) the applicant can add in one tap.
+  const isInterviewEmail =
+    !!savedFields?.interviewDate ||
+    (typeof editorBody === "string" && /\{\{\s*interview(Date|Time)\s*\}\}/.test(editorBody));
+  const startMs = isInterviewEmail
+    ? interviewStartMs(savedFields, application.interviewReview?.interviewDate?.toISOString() ?? null)
+    : null;
+  const meetingLink = savedFields?.zoomLink ?? findZoomLink(bodyMarkdown);
+  const attachments =
+    startMs != null
+      ? [
+          {
+            filename: "NZCC-interview.ics",
+            contentType: "text/calendar; charset=utf-8; method=PUBLISH",
+            content: buildIcs({
+              uid: `interview-${id}-${startMs}@nzcc-admissions`,
+              title: "NZCC admissions interview",
+              startMs,
+              location: meetingLink ?? savedFields?.location ?? null,
+              url: meetingLink,
+              description: [
+                "Your admissions interview with the New Zealand College of Chiropractic.",
+                meetingLink ? `Join on Zoom: ${meetingLink}` : null,
+              ]
+                .filter(Boolean)
+                .join("\n\n"),
+            }),
+          },
+        ]
+      : undefined;
+
   try {
     await sendEmail({
       to: application.student.email,
       subject: subject.trim(),
       bodyHtml: renderMarkdown(bodyMarkdown, { absoluteBase: buildAppUrl("/") }),
+      attachments,
       footerNote: "Sent by the NZCC Admissions team. If you have any questions, please reply via the Messages page of the Applicant Portal.",
     });
   } catch (err) {
@@ -64,6 +111,9 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       stageKey: application.currentStage,
       subject: subject.trim(),
       bodyMarkdown,
+      editorSubject: typeof editorSubject === "string" ? editorSubject.slice(0, 500) : null,
+      editorBody: typeof editorBody === "string" ? editorBody.slice(0, 20000) : null,
+      fieldValues: savedFields && Object.keys(savedFields).length > 0 ? savedFields : undefined,
       sentToEmail: application.student.email,
       sentById: session!.user.id,
     },

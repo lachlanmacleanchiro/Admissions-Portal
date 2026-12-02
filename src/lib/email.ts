@@ -288,11 +288,14 @@ export async function sendEmail({
   subject,
   bodyHtml,
   footerNote,
+  attachments,
 }: {
   to: string;
   subject: string;
   bodyHtml: string;
   footerNote?: string;
+  /** Files sent with the email, e.g. a calendar invite. */
+  attachments?: { filename: string; content: string | Buffer; contentType?: string }[];
 }) {
   const config = await getEmailConfig();
   if (!config.apiKey) throw new Error("No Resend API key is configured (Settings → Email or RESEND_API_KEY)");
@@ -303,6 +306,7 @@ export async function sendEmail({
     to,
     subject,
     html: wrapInBrandedLayout(bodyHtml, footerNote),
+    ...(attachments?.length ? { attachments } : {}),
   });
 
   if (error) {

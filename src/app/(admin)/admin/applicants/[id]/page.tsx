@@ -143,9 +143,15 @@ export default async function ApplicantDetailPage({ params }: { params: Promise<
               id: s.id,
               templateId: s.templateId,
               subject: s.subject,
+              bodyMarkdown: s.bodyMarkdown,
+              editorSubject: s.editorSubject,
+              editorBody: s.editorBody,
+              fieldValues: (s.fieldValues as Record<string, string> | null) ?? null,
               sentAt: s.sentAt.toISOString(),
               sentByName: `${s.sentBy.firstName} ${s.sentBy.lastName}`,
             }))}
+            studentName={`${app.student.firstName} ${app.student.lastName}`}
+            interviewStartIso={app.interviewReview?.interviewDate?.toISOString() ?? null}
             autoValues={autoValues ?? {}}
             canSend={canSendMessages}
           />

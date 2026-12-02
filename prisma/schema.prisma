@@ -719,6 +719,11 @@ model DocumentSend {
   stageKey      ApplicationStageKey
   subject       String
   bodyMarkdown  String
+  // The email as staff edited it before sending (with {{placeholders}}) and the
+  // values they typed, so "Review & send again" starts from the same details.
+  editorSubject String?
+  editorBody    String?
+  fieldValues   Json?
   sentToEmail   String
   sentById      String
   sentBy        User                @relation("DocumentSendSentBy", fields: [sentById], references: [id])

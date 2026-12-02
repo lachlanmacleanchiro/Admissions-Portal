@@ -14,6 +14,7 @@ import {
   fillTemplate,
   humaniseVariableName,
 } from "@/lib/documentTemplates";
+import { buildIcs, findZoomLink, interviewStartMs } from "@/lib/ics";
 
 interface StageTemplate {
   id: string;
@@ -26,6 +27,11 @@ interface PastSend {
   id: string;
   templateId: string | null;
   subject: string;
+  bodyMarkdown: string;
+  /** What staff had in the editor (with placeholders) and typed into the fields; null on older sends. */
+  editorSubject: string | null;
+  editorBody: string | null;
+  fieldValues: Record<string, string> | null;
   sentAt: string;
   sentByName: string;
 }
@@ -38,6 +44,9 @@ interface StageDocumentsPanelProps {
   sends: PastSend[];
   autoValues: Record<string, string>;
   canSend: boolean;
+  studentName: string;
+  /** Interview date from the interview review, if set. */
+  interviewStartIso: string | null;
 }
 
 const VARIABLE_GROUPS = [
@@ -88,6 +97,8 @@ export function StageDocumentsPanel({
   sends,
   autoValues,
   canSend,
+  studentName,
+  interviewStartIso,
 }: StageDocumentsPanelProps) {
   const router = useRouter();
   const [active, setActive] = useState<StageTemplate | null>(null);
@@ -99,13 +110,42 @@ export function StageDocumentsPanel({
   const [error, setError] = useState("");
   const [justSent, setJustSent] = useState<string | null>(null);
 
-  function openReview(t: StageTemplate) {
+  /** Opens the review. Sending again starts from exactly what was sent last time. */
+  function openReview(t: StageTemplate, lastSend?: PastSend) {
     setActive(t);
-    setSubject(t.subject);
-    setBody(t.bodyMarkdown);
+    if (lastSend) {
+      setSubject(lastSend.editorSubject ?? lastSend.subject);
+      setBody(lastSend.editorBody ?? lastSend.bodyMarkdown);
+      setFieldValues(lastSend.editorBody ? lastSend.fieldValues ?? {} : {});
+    } else {
+      setSubject(t.subject);
+      setBody(t.bodyMarkdown);
+      setFieldValues({});
+    }
     setIsEditing(false);
-    setFieldValues({});
     setError("");
+  }
+
+  /** Downloads a calendar event for the interview in this send. */
+  function addToCalendar(send: PastSend, startMs: number, link: string | null) {
+    const ics = buildIcs({
+      uid: `staff-interview-${send.id}@nzcc-admissions`,
+      title: `NZCC interview: ${studentName}`,
+      startMs,
+      location: link ?? send.fieldValues?.location ?? null,
+      url: link,
+      description: [`Admissions interview with ${studentName} (${studentEmail}).`, link ? `Zoom: ${link}` : null]
+        .filter(Boolean)
+        .join("\n\n"),
+    });
+    const url = URL.createObjectURL(new Blob([ics], { type: "text/calendar;charset=utf-8" }));
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `Interview - ${studentName}.ics`.replace(/[\\/:*?"<>|]/g, "");
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
   }
 
   // Fields staff must complete: custom variables, plus auto ones with no data (e.g. no interview date yet).
@@ -131,7 +171,14 @@ export function StageDocumentsPanel({
     const res = await fetch(`/api/admin/applicants/${applicationId}/document-sends`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ templateId: active.id, subject: finalSubject, bodyMarkdown: finalBody }),
+      body: JSON.stringify({
+        templateId: active.id,
+        subject: finalSubject,
+        bodyMarkdown: finalBody,
+        editorSubject: subject,
+        editorBody: body,
+        fieldValues,
+      }),
     });
     setIsSending(false);
     if (!res.ok) {
@@ -163,6 +210,9 @@ export function StageDocumentsPanel({
 
       {templates.map((t, i) => {
         const lastSend = sends.find((s) => s.templateId === t.id);
+        const zoomLink = lastSend ? lastSend.fieldValues?.zoomLink ?? findZoomLink(lastSend.bodyMarkdown) : null;
+        const isInterview = !!lastSend && /interview/i.test(`${lastSend.editorBody ?? ""} ${lastSend.fieldValues?.interviewDate ?? ""} ${t.name}`);
+        const startMs = lastSend && isInterview ? interviewStartMs(lastSend.fieldValues, interviewStartIso) : null;
         return (
           <div
             key={t.id}
@@ -175,11 +225,33 @@ export function StageDocumentsPanel({
                 {lastSend ? `Sent ${formatSentAt(lastSend.sentAt)} by ${lastSend.sentByName}` : "Not sent yet"}
               </p>
             </div>
-            {canSend && (
-              <Button size="sm" variant={lastSend ? "secondary" : "primary"} onClick={() => openReview(t)}>
-                {lastSend ? "Review & send again" : "Review & send"}
-              </Button>
-            )}
+            <div className="flex items-center gap-2 flex-wrap justify-end">
+              {zoomLink && (
+                <a
+                  href={zoomLink}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 h-8 px-3.5 rounded-lg text-xs font-semibold text-white"
+                  style={{ backgroundColor: "#2D8CFF" }}
+                  title={zoomLink}
+                >
+                  <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.2} aria-hidden="true">
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M15 10l4.55-2.28A1 1 0 0121 8.62v6.76a1 1 0 01-1.45.9L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z" />
+                  </svg>
+                  Join
+                </a>
+              )}
+              {lastSend && startMs != null && (
+                <Button size="sm" variant="secondary" onClick={() => addToCalendar(lastSend, startMs, zoomLink)}>
+                  Add to calendar
+                </Button>
+              )}
+              {canSend && (
+                <Button size="sm" variant={lastSend ? "secondary" : "primary"} onClick={() => openReview(t, lastSend)}>
+                  {lastSend ? "Review & send again" : "Review & send"}
+                </Button>
+              )}
+            </div>
           </div>
         );
       })}
