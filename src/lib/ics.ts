@@ -56,6 +56,16 @@ export function findZoomLink(text: string | null | undefined): string | null {
   return match ? match[0] : null;
 }
 
+const MONTHS = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
+
+/** The first written date ("3 December 2026") in some text, as "2026-12-03". */
+export function findDateInText(text: string | null | undefined): string | null {
+  const match = /\b(\d{1,2})(?:st|nd|rd|th)?\s+(January|February|March|April|May|June|July|August|September|October|November|December)\s+(\d{4})\b/i.exec(text ?? "");
+  if (!match) return null;
+  const month = MONTHS.indexOf(match[2].toLowerCase()) + 1;
+  return `${match[3]}-${String(month).padStart(2, "0")}-${match[1].padStart(2, "0")}`;
+}
+
 function utcStamp(ms: number): string {
   return new Date(ms).toISOString().replace(/[-:]/g, "").replace(/\.\d{3}/, "");
 }

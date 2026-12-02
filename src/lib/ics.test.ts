@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { buildIcs, findZoomLink, interviewStartMs, nzDateTimeToUtcMs } from "./ics";
+import { buildIcs, findDateInText, findZoomLink, interviewStartMs, nzDateTimeToUtcMs } from "./ics";
 
 test("NZ wall time converts to UTC across daylight saving", () => {
   // October: NZDT (UTC+13). 10:30 am NZ = 21:30 UTC the day before.
@@ -14,6 +14,12 @@ test("interview start prefers the values staff entered, then the interview revie
   assert.equal(interviewStartMs({ interviewDate: "2026-06-10", interviewTime: "09:00" }, "2030-01-01T00:00:00.000Z"), Date.parse("2026-06-09T21:00:00.000Z"));
   assert.equal(interviewStartMs(null, "2026-06-09T21:00:00.000Z"), Date.parse("2026-06-09T21:00:00.000Z"));
   assert.equal(interviewStartMs({}, null), null);
+});
+
+test("finds the interview date in sent text", () => {
+  assert.equal(findDateInText("Kia Ora\n\n**Thursday, 3 December 2026 at 5:30 pm via Zoom**"), "2026-12-03");
+  assert.equal(findDateInText("Tuesday 14 October 2026 at 10:30 am"), "2026-10-14");
+  assert.equal(findDateInText("No date here"), null);
 });
 
 test("finds a Zoom link in sent text", () => {

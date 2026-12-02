@@ -14,7 +14,7 @@ import {
   fillTemplate,
   humaniseVariableName,
 } from "@/lib/documentTemplates";
-import { buildIcs, findZoomLink, interviewStartMs } from "@/lib/ics";
+import { buildIcs, findDateInText, findZoomLink, interviewStartMs } from "@/lib/ics";
 import { InterviewGradeButton, type InterviewGrade } from "./InterviewGradeButton";
 
 interface StageTemplate {
@@ -269,7 +269,7 @@ export function StageDocumentsPanel({
                   applicationId={applicationId}
                   grade={interviewGrade}
                   defaultFormat={sentKind}
-                  defaultDate={lastSend.fieldValues?.interviewDate ?? null}
+                  defaultDate={lastSend.fieldValues?.interviewDate ?? findDateInText(lastSend.bodyMarkdown)}
                   canEdit={canGrade}
                 />
               )}
