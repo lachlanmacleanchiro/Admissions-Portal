@@ -147,7 +147,7 @@ export default async function ApplicantDocumentsPage({ params }: { params: Promi
                   ? `Staff${doc.uploadedByStaff ? ` · ${doc.uploadedByStaff.firstName} ${doc.uploadedByStaff.lastName}` : ""}`
                   : doc.task
                     ? `Task: ${doc.task.title}`
-                    : `Student · ${DOCUMENT_TYPE_LABELS[doc.documentType] ?? "Other document"}`;
+                    : `Student · ${doc.documentType === "GENERAL" && doc.description ? doc.description : DOCUMENT_TYPE_LABELS[doc.documentType] ?? "Other document"}`;
                 return (
                   <div
                     key={doc.id}

@@ -185,7 +185,7 @@ export default async function DocumentsPage() {
         sizeBytes: doc.sizeBytes,
         storageKey: doc.storageKey,
         date: doc.uploadedAt,
-        type: doc.task?.title ?? DOCUMENT_TYPE_LABELS[doc.documentType] ?? "Other document",
+        type: doc.task?.title ?? (doc.documentType === "GENERAL" && doc.description ? doc.description : DOCUMENT_TYPE_LABELS[doc.documentType] ?? "Other document"),
         badge: display,
         note: doc.status === "REJECTED" ? doc.verificationNote : null,
       };

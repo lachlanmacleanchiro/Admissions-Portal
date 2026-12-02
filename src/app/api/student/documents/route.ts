@@ -37,6 +37,9 @@ export async function POST(req: Request) {
   const documentType = requestedType && ALLOWED_DOCUMENT_TYPES.includes(requestedType) ? requestedType : "GENERAL";
   const taskId = formData.get("taskId") as string | null;
   const offerConditionId = formData.get("offerConditionId") as string | null;
+  // The student's own name for an "other" upload, e.g. "Police check".
+  const rawName = formData.get("name");
+  const description = typeof rawName === "string" && rawName.trim() ? rawName.trim().replace(/\s+/g, " ").slice(0, 120) : null;
 
   if (!file) return Response.json({ error: "No file provided." }, { status: 400 });
 
@@ -99,6 +102,7 @@ export async function POST(req: Request) {
       sizeBytes: file.size,
       storageKey: key,
       documentType,
+      description,
     },
   });
 
