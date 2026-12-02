@@ -8,7 +8,6 @@ import { STAGE_STATUS_LABELS, STAGE_DISPLAY_STEPS, STAGE_ORDER, stageDisplayInde
 import { EditApplicantForm } from "./EditApplicantForm";
 import { TaskCompleteCheckbox } from "./TaskCompleteCheckbox";
 import { NotesPanel } from "./NotesPanel";
-import { InterviewReviewPanel } from "./InterviewReviewPanel";
 import { EssayReviewPanel } from "./EssayReviewPanel";
 import { PrerequisitesPanel } from "./PrerequisitesPanel";
 import { DeleteAccountPanel } from "./DeleteAccountPanel";
@@ -151,7 +150,17 @@ export default async function ApplicantDetailPage({ params }: { params: Promise<
               sentByName: `${s.sentBy.firstName} ${s.sentBy.lastName}`,
             }))}
             studentName={`${app.student.firstName} ${app.student.lastName}`}
-            interviewStartIso={app.interviewReview?.interviewDate?.toISOString() ?? null}
+            interviewGrade={
+              app.interviewReview
+                ? {
+                    score: app.interviewReview.score,
+                    notes: app.interviewReview.notes,
+                    interviewDate: app.interviewReview.interviewDate?.toISOString() ?? null,
+                    format: app.interviewReview.format,
+                  }
+                : null
+            }
+            canGrade={canAdvance}
             autoValues={autoValues ?? {}}
             canSend={canSendMessages}
           />
@@ -342,17 +351,6 @@ export default async function ApplicantDetailPage({ params }: { params: Promise<
           )}
         </div>
     ) },
-    { id: "interview", node: showInterview ? (
-          <InterviewReviewPanel
-            applicationId={id}
-            review={
-              app.interviewReview
-                ? { ...app.interviewReview, interviewDate: app.interviewReview.interviewDate?.toISOString() ?? null }
-                : null
-            }
-            canEdit={canAdvance}
-          />
-    ) : null },
     { id: "essay", node: showEssay ? (
           <EssayReviewPanel applicationId={id} review={app.essayReview} canEdit={canAdvance} />
     ) : null },

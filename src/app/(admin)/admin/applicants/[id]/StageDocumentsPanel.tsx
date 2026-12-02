@@ -15,6 +15,7 @@ import {
   humaniseVariableName,
 } from "@/lib/documentTemplates";
 import { buildIcs, findZoomLink, interviewStartMs } from "@/lib/ics";
+import { InterviewGradeButton, type InterviewGrade } from "./InterviewGradeButton";
 
 interface StageTemplate {
   id: string;
@@ -45,9 +46,22 @@ interface StageDocumentsPanelProps {
   autoValues: Record<string, string>;
   canSend: boolean;
   studentName: string;
-  /** Interview date from the interview review, if set. */
-  interviewStartIso: string | null;
+  /** The interview grade, if one has been saved. */
+  interviewGrade: InterviewGrade | null;
+  canGrade: boolean;
 }
+
+type InterviewKind = "ONLINE" | "IN_PERSON";
+
+/** Which interview invite a template is, from its name (or a Zoom link in it). */
+function interviewKind(t: StageTemplate): InterviewKind | null {
+  if (!/interview/i.test(`${t.name} ${t.bodyMarkdown}`)) return null;
+  if (/in[\s-]?person|on[\s-]?campus/i.test(t.name)) return "IN_PERSON";
+  if (/online|zoom|virtual/i.test(t.name) || /\{\{\s*zoomLink\s*\}\}/.test(t.bodyMarkdown)) return "ONLINE";
+  return null;
+}
+
+const KIND_LABELS: Record<InterviewKind, string> = { ONLINE: "Online", IN_PERSON: "In person" };
 
 const VARIABLE_GROUPS = [
   { title: "Filled automatically", variables: AUTO_VARIABLES },
@@ -98,7 +112,8 @@ export function StageDocumentsPanel({
   autoValues,
   canSend,
   studentName,
-  interviewStartIso,
+  interviewGrade,
+  canGrade,
 }: StageDocumentsPanelProps) {
   const router = useRouter();
   const [active, setActive] = useState<StageTemplate | null>(null);
@@ -109,6 +124,7 @@ export function StageDocumentsPanel({
   const [isSending, setIsSending] = useState(false);
   const [error, setError] = useState("");
   const [justSent, setJustSent] = useState<string | null>(null);
+  const [choosingInterview, setChoosingInterview] = useState(false);
 
   /** Opens the review. Sending again starts from exactly what was sent last time. */
   function openReview(t: StageTemplate, lastSend?: PastSend) {
@@ -191,6 +207,10 @@ export function StageDocumentsPanel({
     router.refresh();
   }
 
+  // The online and in-person invites are one "Interview invitation" row; staff pick which when sending.
+  const interviewTemplates = templates.filter((t) => interviewKind(t) !== null);
+  const otherTemplates = templates.filter((t) => interviewKind(t) === null);
+
   return (
     <div className="bg-white rounded-2xl shadow-sm overflow-hidden">
       <div className="px-5 py-3.5" style={{ borderBottom: "1px solid rgba(0,0,0,0.06)", backgroundColor: "#F8F8F6" }}>
@@ -208,24 +228,27 @@ export function StageDocumentsPanel({
         </p>
       )}
 
-      {templates.map((t, i) => {
-        const lastSend = sends.find((s) => s.templateId === t.id);
-        const zoomLink = lastSend ? lastSend.fieldValues?.zoomLink ?? findZoomLink(lastSend.bodyMarkdown) : null;
-        const isInterview = !!lastSend && /interview/i.test(`${lastSend.editorBody ?? ""} ${lastSend.fieldValues?.interviewDate ?? ""} ${t.name}`);
-        const startMs = lastSend && isInterview ? interviewStartMs(lastSend.fieldValues, interviewStartIso) : null;
+      {interviewTemplates.length > 0 && (() => {
+        const lastSend = sends.find((s) => interviewTemplates.some((t) => t.id === s.templateId));
+        const sentTemplate = lastSend ? interviewTemplates.find((t) => t.id === lastSend.templateId) : undefined;
+        const sentKind = sentTemplate ? interviewKind(sentTemplate) : null;
+        const zoomLink = lastSend && sentKind === "ONLINE" ? lastSend.fieldValues?.zoomLink ?? findZoomLink(lastSend.bodyMarkdown) : null;
+        const startMs = lastSend ? interviewStartMs(lastSend.fieldValues, null) : null;
         return (
           <div
-            key={t.id}
-            className="flex items-center gap-4 px-5 py-3.5"
-            style={{ borderBottom: i < templates.length - 1 ? "1px solid rgba(0,0,0,0.05)" : "none" }}
+            className="flex flex-col sm:flex-row sm:items-center gap-3 sm:gap-4 px-5 py-3.5"
+            style={{ borderBottom: otherTemplates.length > 0 ? "1px solid rgba(0,0,0,0.05)" : "none" }}
           >
             <div className="flex-1 min-w-0">
-              <p className="text-sm font-semibold" style={{ color: "#222" }}>{t.name}</p>
+              <p className="text-sm font-semibold" style={{ color: "#222" }}>
+                Interview invitation{sentKind ? ` · ${KIND_LABELS[sentKind]}` : ""}
+              </p>
               <p className="text-xs mt-0.5" style={{ color: lastSend ? "#114E3B" : "#C79A3B" }}>
                 {lastSend ? `Sent ${formatSentAt(lastSend.sentAt)} by ${lastSend.sentByName}` : "Not sent yet"}
+                {interviewGrade?.score != null ? ` · Graded ${interviewGrade.score}/30` : ""}
               </p>
             </div>
-            <div className="flex items-center gap-2 flex-wrap justify-end">
+            <div className="flex items-center gap-2 flex-wrap sm:justify-end">
               {zoomLink && (
                 <a
                   href={zoomLink}
@@ -241,20 +264,89 @@ export function StageDocumentsPanel({
                   Join
                 </a>
               )}
+              {lastSend && (canGrade || interviewGrade) && (
+                <InterviewGradeButton
+                  applicationId={applicationId}
+                  grade={interviewGrade}
+                  defaultFormat={sentKind}
+                  defaultDate={lastSend.fieldValues?.interviewDate ?? null}
+                  canEdit={canGrade}
+                />
+              )}
               {lastSend && startMs != null && (
                 <Button size="sm" variant="secondary" onClick={() => addToCalendar(lastSend, startMs, zoomLink)}>
                   Add to calendar
                 </Button>
               )}
               {canSend && (
-                <Button size="sm" variant={lastSend ? "secondary" : "primary"} onClick={() => openReview(t, lastSend)}>
+                <Button
+                  size="sm"
+                  variant={lastSend ? "secondary" : "primary"}
+                  onClick={() => {
+                    if (interviewTemplates.length === 1) openReview(interviewTemplates[0], lastSend);
+                    else setChoosingInterview(true);
+                  }}
+                >
                   {lastSend ? "Review & send again" : "Review & send"}
                 </Button>
               )}
             </div>
           </div>
         );
+      })()}
+
+      {otherTemplates.map((t, i) => {
+        const lastSend = sends.find((s) => s.templateId === t.id);
+        return (
+          <div
+            key={t.id}
+            className="flex items-center gap-4 px-5 py-3.5"
+            style={{ borderBottom: i < otherTemplates.length - 1 ? "1px solid rgba(0,0,0,0.05)" : "none" }}
+          >
+            <div className="flex-1 min-w-0">
+              <p className="text-sm font-semibold" style={{ color: "#222" }}>{t.name}</p>
+              <p className="text-xs mt-0.5" style={{ color: lastSend ? "#114E3B" : "#C79A3B" }}>
+                {lastSend ? `Sent ${formatSentAt(lastSend.sentAt)} by ${lastSend.sentByName}` : "Not sent yet"}
+              </p>
+            </div>
+            {canSend && (
+              <Button size="sm" variant={lastSend ? "secondary" : "primary"} onClick={() => openReview(t, lastSend)}>
+                {lastSend ? "Review & send again" : "Review & send"}
+              </Button>
+            )}
+          </div>
+        );
       })}
+
+      <Modal isOpen={choosingInterview} onClose={() => setChoosingInterview(false)} title="How will the interview be held?" size="sm">
+        <div className="grid grid-cols-2 gap-3">
+          {(["ONLINE", "IN_PERSON"] as const).map((kind) => {
+            const t = interviewTemplates.find((x) => interviewKind(x) === kind);
+            if (!t) return null;
+            return (
+              <button
+                key={kind}
+                type="button"
+                onClick={() => {
+                  setChoosingInterview(false);
+                  openReview(t, sends.find((s) => s.templateId === t.id));
+                }}
+                className="flex flex-col items-center gap-2 rounded-xl px-4 py-5 text-sm font-semibold transition-colors hover:bg-black/[0.03]"
+                style={{ border: "1.5px solid rgba(0,0,0,0.1)", color: "#114E3B" }}
+              >
+                <svg className="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.8} aria-hidden="true">
+                  {kind === "ONLINE" ? (
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M15 10l4.55-2.28A1 1 0 0121 8.62v6.76a1 1 0 01-1.45.9L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z" />
+                  ) : (
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M17.66 16.66L13.41 20.9a2 2 0 01-2.83 0l-4.24-4.24a8 8 0 1111.32 0zM15 11a3 3 0 11-6 0 3 3 0 016 0z" />
+                  )}
+                </svg>
+                {KIND_LABELS[kind]}
+              </button>
+            );
+          })}
+        </div>
+      </Modal>
 
       <Modal isOpen={!!active} onClose={() => setActive(null)} title={active ? `Review: ${active.name}` : ""} size="xl">
         {active && (

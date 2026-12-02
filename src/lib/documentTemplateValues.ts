@@ -17,12 +17,9 @@ export async function buildAutoVariableValues(
       preferredFirstName: true,
       student: { select: { firstName: true, lastName: true, email: true } },
       intakeYear: { select: { label: true } },
-      interviewReview: { select: { interviewDate: true } },
     },
   });
   if (!app) return null;
-
-  const interviewDate = app.interviewReview?.interviewDate ?? null;
 
   return {
     preferredName: app.preferredFirstName?.trim() || app.student.firstName,
@@ -33,15 +30,9 @@ export async function buildAutoVariableValues(
     applicantNumber: app.applicantNumber,
     intakeYear: app.intakeYear.label,
     currentStage: STAGE_STATUS_LABELS[app.currentStage],
-    // Left empty when no interview is scheduled, so staff are asked to fill them in.
-    interviewDate: interviewDate
-      ? interviewDate.toLocaleDateString("en-NZ", {
-          weekday: "long", day: "numeric", month: "long", year: "numeric", timeZone: NZ_TIME_ZONE,
-        })
-      : "",
-    interviewTime: interviewDate
-      ? interviewDate.toLocaleTimeString("en-NZ", { hour: "numeric", minute: "2-digit", timeZone: NZ_TIME_ZONE })
-      : "",
+    // Staff pick these with a date and time picker each time they send an invite.
+    interviewDate: "",
+    interviewTime: "",
     staffName: `${staff.firstName} ${staff.lastName}`,
     staffFirstName: staff.firstName,
     today: new Date().toLocaleDateString("en-NZ", {

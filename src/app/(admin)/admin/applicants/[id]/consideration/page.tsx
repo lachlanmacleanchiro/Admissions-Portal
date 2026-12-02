@@ -94,14 +94,14 @@ export default async function ConsiderationSummaryPage({ params }: { params: Pro
           <p className="text-[11px] font-semibold uppercase tracking-widest" style={{ color: "#555" }}>Interview</p>
         </div>
         {!app.interviewReview ? (
-          <p className="px-5 py-4 text-xs" style={{ color: "#888" }}>No interview review recorded.</p>
+          <p className="px-5 py-4 text-xs" style={{ color: "#888" }}>Not graded yet. Use Grade on the interview invitation once the interview is done.</p>
         ) : (
           <dl>
             {row("Score", app.interviewReview.score != null ? `${app.interviewReview.score} / 30` : "—")}
-            {row("Format", app.interviewReview.format ?? "—")}
-            {row("Date", app.interviewReview.interviewDate ? new Date(app.interviewReview.interviewDate).toLocaleDateString("en-NZ") : "—")}
+            {row("Format", app.interviewReview.format === "ONLINE" ? "Online" : app.interviewReview.format === "IN_PERSON" ? "In person" : "—")}
+            {row("Date", app.interviewReview.interviewDate ? new Date(app.interviewReview.interviewDate).toLocaleDateString("en-NZ", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" }) : "—")}
             {app.interviewReview.notes && row("Notes", app.interviewReview.notes)}
-            {app.interviewReview.reviewedBy && row("Reviewed by", `${app.interviewReview.reviewedBy.firstName} ${app.interviewReview.reviewedBy.lastName}`)}
+            {app.interviewReview.reviewedBy && row("Graded by", `${app.interviewReview.reviewedBy.firstName} ${app.interviewReview.reviewedBy.lastName}`)}
           </dl>
         )}
       </div>

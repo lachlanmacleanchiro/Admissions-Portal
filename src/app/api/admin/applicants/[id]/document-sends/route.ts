@@ -45,7 +45,6 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       id: true,
       currentStage: true,
       student: { select: { email: true } },
-      interviewReview: { select: { interviewDate: true } },
     },
   });
   if (!application) return NextResponse.json({ error: "Not found" }, { status: 404 });
@@ -62,7 +61,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     !!savedFields?.interviewDate ||
     (typeof editorBody === "string" && /\{\{\s*interview(Date|Time)\s*\}\}/.test(editorBody));
   const startMs = isInterviewEmail
-    ? interviewStartMs(savedFields, application.interviewReview?.interviewDate?.toISOString() ?? null)
+    ? interviewStartMs(savedFields, null)
     : null;
   const meetingLink = savedFields?.zoomLink ?? findZoomLink(bodyMarkdown);
   const attachments =

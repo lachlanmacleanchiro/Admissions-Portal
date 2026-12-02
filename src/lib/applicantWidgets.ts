@@ -20,7 +20,6 @@ export const APPLICANT_WIDGETS: { id: string; title: string; defaultWidth: Widge
   { id: "prerequisites", title: "Prerequisite courses", defaultWidth: "full" },
   { id: "statement", title: "Personal statement", defaultWidth: "half" },
   { id: "tasks", title: "Tasks", defaultWidth: "half" },
-  { id: "interview", title: "Interview review", defaultWidth: "half" },
   { id: "essay", title: "Essay review", defaultWidth: "half" },
   { id: "account", title: "Account", defaultWidth: "full" },
 ];
