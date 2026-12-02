@@ -148,6 +148,7 @@ export default async function ApplicantDetailPage({ params }: { params: Promise<
               fieldValues: (s.fieldValues as Record<string, string> | null) ?? null,
               sentAt: s.sentAt.toISOString(),
               sentByName: `${s.sentBy.firstName} ${s.sentBy.lastName}`,
+              cancelledAt: s.cancelledAt?.toISOString() ?? null,
             }))}
             studentName={`${app.student.firstName} ${app.student.lastName}`}
             interviewGrade={

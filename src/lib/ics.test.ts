@@ -42,3 +42,17 @@ test("builds a valid calendar event in UTC with escaped text", () => {
   assert.match(ics, /DESCRIPTION:Line one\\n\\nLine two\r\n/);
   for (const line of ics.split("\r\n")) assert.ok(line.length <= 75, line);
 });
+
+test("a cancellation reuses the invite's uid with a higher sequence", () => {
+  const base = { uid: "interview-1@nzcc", title: "NZCC admissions interview", startMs: Date.parse("2026-12-03T04:30:00.000Z"), organizer: { name: "NZCC Admissions", email: "admissions@example.com" }, attendee: { name: "Emma Johnson", email: "emma@example.com" } };
+  const invite = buildIcs({ ...base, method: "REQUEST" });
+  const cancel = buildIcs({ ...base, method: "CANCEL", sequence: 1 });
+  assert.match(invite, /METHOD:REQUEST\r\n/);
+  assert.match(invite, /SEQUENCE:0\r\n/);
+  assert.match(invite, /ORGANIZER;CN=NZCC Admissions:mailto:admissions@example\.com/);
+  assert.match(cancel, /METHOD:CANCEL\r\n/);
+  assert.match(cancel, /SEQUENCE:1\r\n/);
+  assert.match(cancel, /STATUS:CANCELLED\r\n/);
+  assert.match(cancel, /UID:interview-1@nzcc\r\n/);
+  assert.doesNotMatch(cancel, /VALARM/);
+});

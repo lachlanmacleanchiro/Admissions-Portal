@@ -94,30 +94,47 @@ export interface IcsEvent {
   location?: string | null;
   url?: string | null;
   description?: string | null;
+  /**
+   * PUBLISH: a plain event to add. REQUEST: a meeting invite (needs an organizer),
+   * which calendars update when a CANCEL with the same uid arrives later.
+   */
+  method?: "PUBLISH" | "REQUEST" | "CANCEL";
+  /** Bumped for each change to the same event; a cancellation must be higher than the invite. */
+  sequence?: number;
+  organizer?: { name: string; email: string } | null;
+  attendee?: { name: string; email: string } | null;
+}
+
+function person(p: { name: string; email: string }) {
+  return `CN=${p.name.replace(/[";:,]/g, " ").trim()}:mailto:${p.email}`;
 }
 
 export function buildIcs(event: IcsEvent): string {
   const end = event.startMs + (event.durationMinutes ?? 60) * 60000;
+  const method = event.method ?? "PUBLISH";
+  const cancelled = method === "CANCEL";
   const lines = [
     "BEGIN:VCALENDAR",
     "VERSION:2.0",
     "PRODID:-//NZCC//Admissions Portal//EN",
     "CALSCALE:GREGORIAN",
-    "METHOD:PUBLISH",
+    `METHOD:${method}`,
     "BEGIN:VEVENT",
     `UID:${event.uid}`,
     `DTSTAMP:${utcStamp(Date.now())}`,
     `DTSTART:${utcStamp(event.startMs)}`,
     `DTEND:${utcStamp(end)}`,
-    `SUMMARY:${escapeText(event.title)}`,
+    `SEQUENCE:${event.sequence ?? 0}`,
+    `STATUS:${cancelled ? "CANCELLED" : "CONFIRMED"}`,
+    `SUMMARY:${escapeText(cancelled ? `Cancelled: ${event.title}` : event.title)}`,
+    ...(event.organizer ? [`ORGANIZER;${person(event.organizer)}`] : []),
+    ...(event.attendee
+      ? [`ATTENDEE;ROLE=REQ-PARTICIPANT;PARTSTAT=${cancelled ? "DECLINED" : "NEEDS-ACTION"};RSVP=FALSE;${person(event.attendee)}`]
+      : []),
     ...(event.location ? [`LOCATION:${escapeText(event.location)}`] : []),
     ...(event.url ? [`URL:${event.url}`] : []),
     ...(event.description ? [`DESCRIPTION:${escapeText(event.description)}`] : []),
-    "BEGIN:VALARM",
-    "ACTION:DISPLAY",
-    "DESCRIPTION:Interview reminder",
-    "TRIGGER:-PT30M",
-    "END:VALARM",
+    ...(cancelled ? [] : ["BEGIN:VALARM", "ACTION:DISPLAY", "DESCRIPTION:Interview reminder", "TRIGGER:-PT30M", "END:VALARM"]),
     "END:VEVENT",
     "END:VCALENDAR",
   ];

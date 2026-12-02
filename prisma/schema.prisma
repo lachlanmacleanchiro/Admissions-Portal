@@ -724,6 +724,10 @@ model DocumentSend {
   editorSubject String?
   editorBody    String?
   fieldValues   Json?
+  // Calendar invite sent with this email (interviews): its uid, and when staff cancelled it.
+  icsUid        String?
+  cancelledAt   DateTime?
+  cancelledById String?
   sentToEmail   String
   sentById      String
   sentBy        User                @relation("DocumentSendSentBy", fields: [sentById], references: [id])

@@ -35,6 +35,8 @@ interface PastSend {
   fieldValues: Record<string, string> | null;
   sentAt: string;
   sentByName: string;
+  /** Set when staff cancelled the interview this invite booked. */
+  cancelledAt: string | null;
 }
 
 interface StageDocumentsPanelProps {
@@ -125,6 +127,10 @@ export function StageDocumentsPanel({
   const [error, setError] = useState("");
   const [justSent, setJustSent] = useState<string | null>(null);
   const [choosingInterview, setChoosingInterview] = useState(false);
+  // Delete needs a second click within a few seconds.
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [isDeleting, setIsDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState("");
 
   /** Opens the review. Sending again starts from exactly what was sent last time. */
   function openReview(t: StageTemplate, lastSend?: PastSend) {
@@ -143,11 +149,13 @@ export function StageDocumentsPanel({
   }
 
   /** Downloads a calendar event for the interview in this send. */
-  function addToCalendar(send: PastSend, startMs: number, link: string | null) {
+  function addToCalendar(send: PastSend, startMs: number, link: string | null, cancel = false) {
     const ics = buildIcs({
       uid: `staff-interview-${send.id}@nzcc-admissions`,
       title: `NZCC interview: ${studentName}`,
       startMs,
+      method: cancel ? "CANCEL" : "PUBLISH",
+      sequence: cancel ? 1 : 0,
       location: link ?? send.fieldValues?.location ?? null,
       url: link,
       description: [`Admissions interview with ${studentName} (${studentEmail}).`, link ? `Zoom: ${link}` : null]
@@ -157,11 +165,34 @@ export function StageDocumentsPanel({
     const url = URL.createObjectURL(new Blob([ics], { type: "text/calendar;charset=utf-8" }));
     const a = document.createElement("a");
     a.href = url;
-    a.download = `Interview - ${studentName}.ics`.replace(/[\\/:*?"<>|]/g, "");
+    a.download = `${cancel ? "Cancelled interview" : "Interview"} - ${studentName}.ics`.replace(/[\\/:*?"<>|]/g, "");
     document.body.appendChild(a);
     a.click();
     a.remove();
     URL.revokeObjectURL(url);
+  }
+
+  /** Delete (cancel) the interview: first click arms it, the second cancels and emails the applicant. */
+  async function deleteInterview(send: PastSend, startMs: number | null, link: string | null) {
+    if (confirmDeleteId !== send.id) {
+      setConfirmDeleteId(send.id);
+      setDeleteError("");
+      window.setTimeout(() => setConfirmDeleteId((current) => (current === send.id ? null : current)), 4000);
+      return;
+    }
+    setIsDeleting(true);
+    setDeleteError("");
+    const res = await fetch(`/api/admin/applicants/${applicationId}/document-sends/${send.id}/cancel`, { method: "POST" });
+    setIsDeleting(false);
+    setConfirmDeleteId(null);
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      setDeleteError(data.error ?? "The interview wasn't cancelled. Try again.");
+      return;
+    }
+    // Staff calendar: opening this removes the event added with "Add to calendar".
+    if (startMs != null) addToCalendar(send, startMs, link, true);
+    router.refresh();
   }
 
   // Fields staff must complete: custom variables, plus auto ones with no data (e.g. no interview date yet).
@@ -234,6 +265,9 @@ export function StageDocumentsPanel({
         const sentKind = sentTemplate ? interviewKind(sentTemplate) : null;
         const zoomLink = lastSend && sentKind === "ONLINE" ? lastSend.fieldValues?.zoomLink ?? findZoomLink(lastSend.bodyMarkdown) : null;
         const startMs = lastSend ? interviewStartMs(lastSend.fieldValues, null) : null;
+        const isCancelled = !!lastSend?.cancelledAt;
+        const booked = lastSend && !isCancelled ? lastSend : null;
+        const confirming = !!booked && confirmDeleteId === booked.id;
         return (
           <div
             className="flex flex-col sm:flex-row sm:items-center gap-3 sm:gap-4 px-5 py-3.5"
@@ -243,13 +277,18 @@ export function StageDocumentsPanel({
               <p className="text-sm font-semibold" style={{ color: "#222" }}>
                 Interview invitation{sentKind ? ` · ${KIND_LABELS[sentKind]}` : ""}
               </p>
-              <p className="text-xs mt-0.5" style={{ color: lastSend ? "#114E3B" : "#C79A3B" }}>
-                {lastSend ? `Sent ${formatSentAt(lastSend.sentAt)} by ${lastSend.sentByName}` : "Not sent yet"}
-                {interviewGrade?.score != null ? ` · Graded ${interviewGrade.score}/30` : ""}
+              <p className="text-xs mt-0.5" style={{ color: isCancelled ? "#B91C1C" : lastSend ? "#114E3B" : "#C79A3B" }}>
+                {isCancelled
+                  ? `Cancelled ${formatSentAt(lastSend!.cancelledAt!)} · the applicant was emailed`
+                  : lastSend
+                    ? `Sent ${formatSentAt(lastSend.sentAt)} by ${lastSend.sentByName}`
+                    : "Not sent yet"}
+                {!isCancelled && interviewGrade?.score != null ? ` · Graded ${interviewGrade.score}/30` : ""}
               </p>
+              {deleteError && <p role="alert" className="text-xs mt-1 text-red-flag">{deleteError}</p>}
             </div>
             <div className="flex items-center gap-2 flex-wrap sm:justify-end">
-              {zoomLink && (
+              {booked && zoomLink && (
                 <a
                   href={zoomLink}
                   target="_blank"
@@ -264,17 +303,28 @@ export function StageDocumentsPanel({
                   Join
                 </a>
               )}
-              {lastSend && (canGrade || interviewGrade) && (
+              {booked && (canGrade || interviewGrade) && (
                 <InterviewGradeButton
                   applicationId={applicationId}
                   grade={interviewGrade}
                   defaultFormat={sentKind}
-                  defaultDate={lastSend.fieldValues?.interviewDate ?? findDateInText(lastSend.bodyMarkdown)}
+                  defaultDate={booked.fieldValues?.interviewDate ?? findDateInText(booked.bodyMarkdown)}
                   canEdit={canGrade}
                 />
               )}
-              {lastSend && startMs != null && (
-                <Button size="sm" variant="secondary" onClick={() => addToCalendar(lastSend, startMs, zoomLink)}>
+              {booked && canSend && (
+                <Button
+                  size="sm"
+                  variant={confirming ? "danger" : "secondary"}
+                  isLoading={isDeleting && confirming}
+                  onClick={() => deleteInterview(booked, startMs, zoomLink)}
+                  title="Cancels the interview and emails the applicant"
+                >
+                  {confirming ? "Click again to delete" : "Delete"}
+                </Button>
+              )}
+              {booked && startMs != null && (
+                <Button size="sm" variant="secondary" onClick={() => addToCalendar(booked, startMs, zoomLink)}>
                   Add to calendar
                 </Button>
               )}

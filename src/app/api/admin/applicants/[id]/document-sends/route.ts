@@ -6,7 +6,8 @@ import { logAudit } from "@/lib/audit";
 import { sendEmail, buildAppUrl } from "@/lib/email";
 import { renderMarkdown } from "@/lib/markdown";
 import { findUnresolvedVariables } from "@/lib/documentTemplates";
-import { buildIcs, findZoomLink, interviewStartMs } from "@/lib/ics";
+import { findZoomLink, interviewStartMs } from "@/lib/ics";
+import { interviewIcsAttachment, interviewIcsUid } from "@/lib/interviewInvite";
 import { NextRequest, NextResponse } from "next/server";
 
 // Sends a staff-reviewed document to the applicant. Nothing in the stage flow
@@ -44,7 +45,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     select: {
       id: true,
       currentStage: true,
-      student: { select: { email: true } },
+      student: { select: { email: true, firstName: true, lastName: true } },
     },
   });
   if (!application) return NextResponse.json({ error: "Not found" }, { status: 404 });
@@ -64,26 +65,20 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     ? interviewStartMs(savedFields, null)
     : null;
   const meetingLink = savedFields?.zoomLink ?? findZoomLink(bodyMarkdown);
+  const icsUid = startMs != null ? interviewIcsUid(id, startMs) : null;
   const attachments =
-    startMs != null
+    startMs != null && icsUid
       ? [
-          {
-            filename: "NZCC-interview.ics",
-            contentType: "text/calendar; charset=utf-8; method=PUBLISH",
-            content: buildIcs({
-              uid: `interview-${id}-${startMs}@nzcc-admissions`,
-              title: "NZCC admissions interview",
-              startMs,
-              location: meetingLink ?? savedFields?.location ?? null,
-              url: meetingLink,
-              description: [
-                "Your admissions interview with the New Zealand College of Chiropractic.",
-                meetingLink ? `Join on Zoom: ${meetingLink}` : null,
-              ]
-                .filter(Boolean)
-                .join("\n\n"),
-            }),
-          },
+          await interviewIcsAttachment({
+            uid: icsUid,
+            startMs,
+            link: meetingLink,
+            location: savedFields?.location ?? null,
+            student: {
+              name: `${application.student.firstName} ${application.student.lastName}`,
+              email: application.student.email,
+            },
+          }),
         ]
       : undefined;
 
@@ -113,6 +108,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       editorSubject: typeof editorSubject === "string" ? editorSubject.slice(0, 500) : null,
       editorBody: typeof editorBody === "string" ? editorBody.slice(0, 20000) : null,
       fieldValues: savedFields && Object.keys(savedFields).length > 0 ? savedFields : undefined,
+      icsUid,
       sentToEmail: application.student.email,
       sentById: session!.user.id,
     },
