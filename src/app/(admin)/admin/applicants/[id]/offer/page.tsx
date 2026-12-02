@@ -80,6 +80,8 @@ export default async function ApplicantOfferPage({ params }: { params: Promise<{
       signedEmail: o.signedEmail,
       signatureImage: o.signatureImage,
       depositAcknowledged: o.depositAcknowledged,
+      letterTitle: o.letterTitle,
+      letterMarkdown: o.letterMarkdown,
       conditions: o.conditions,
     };
   });

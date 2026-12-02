@@ -178,6 +178,7 @@ export function StageDocumentsPanel({
               previewValues={values}
               previewLabel="What the applicant will receive"
               minHeight={320}
+              allowImages={false}
             />
 
             {error && (

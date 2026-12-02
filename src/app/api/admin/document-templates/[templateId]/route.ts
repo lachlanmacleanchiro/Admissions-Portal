@@ -12,7 +12,11 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ te
   const existing = await prisma.documentTemplate.findUnique({ where: { id: templateId } });
   if (!existing) return NextResponse.json({ error: "Not found" }, { status: 404 });
 
-  const { stageKey, name, subject, bodyMarkdown, isActive } = await req.json();
+  const body = await req.json();
+  const { name, subject, bodyMarkdown } = body;
+  // Built-in templates (the offer letter) keep their stage and are always active.
+  const stageKey = existing.systemKey ? undefined : body.stageKey;
+  const isActive = existing.systemKey ? undefined : body.isActive;
 
   if (stageKey !== undefined && !STAGE_ORDER.includes(stageKey)) {
     return NextResponse.json({ error: "Invalid stage." }, { status: 400 });
@@ -53,6 +57,10 @@ export async function DELETE(_req: NextRequest, { params }: { params: Promise<{ 
 
   const existing = await prisma.documentTemplate.findUnique({ where: { id: templateId } });
   if (!existing) return NextResponse.json({ error: "Not found" }, { status: 404 });
+
+  if (existing.systemKey) {
+    return NextResponse.json({ error: "This template is built in and can't be deleted. Edit its wording instead." }, { status: 400 });
+  }
 
   // Past sends keep their own copy of the subject/body; their templateId is set to null.
   await prisma.documentTemplate.delete({ where: { id: templateId } });

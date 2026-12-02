@@ -694,6 +694,8 @@ model DocumentTemplate {
   name         String
   subject      String
   bodyMarkdown String
+  // Built-in templates the app uses itself (e.g. "OFFER_LETTER"): staff can edit them but not delete them.
+  systemKey    String?             @unique
   sortOrder    Int                 @default(0)
   isActive     Boolean             @default(true)
   createdById  String?
@@ -867,6 +869,9 @@ model Offer {
   signedEmail          String?
   signatureImage       String?
   depositAcknowledged  Boolean             @default(false)
+  // The offer letter exactly as sent (from the Offer letter document template).
+  letterTitle          String?
+  letterMarkdown       String?
   createdAt            DateTime            @default(now())
   updatedAt            DateTime            @updatedAt
 
@@ -1083,4 +1088,15 @@ model ApplicationDraft {
   updatedAt       DateTime  @updatedAt
 
   @@index([expiresAt])
+}
+
+// Images staff add to document templates (letterheads, logos). Served publicly
+// by /api/template-images/<storageKey> so they also show in emails.
+model TemplateImage {
+  id           String   @id @default(cuid())
+  storageKey   String   @unique
+  filename     String
+  mimeType     String
+  uploadedById String?
+  createdAt    DateTime @default(now())
 }

@@ -7,6 +7,7 @@
  * HTML renders consistently in email clients and in the in-app preview.
  *
  * Supported: # / ## / ### headings, **bold**, *italic* / _italic_, [text](url),
+ * images ![alt](url) or ![alt|width](url) (https or uploaded template images),
  * bare http(s) URLs, - / * bullet lists, 1. numbered lists, --- rules, and
  * paragraphs (single newlines become line breaks).
  */
@@ -32,13 +33,38 @@ function safeHref(rawUrl: string): string | null {
   return /^(https?:\/\/|mailto:)/i.test(rawUrl) ? rawUrl : null;
 }
 
-function renderInline(text: string): string {
+/** Path uploaded template images are served from (see /api/template-images). */
+export const TEMPLATE_IMAGE_PATH = "/api/template-images/";
+
+export interface RenderOptions {
+  /** Origin to prefix uploaded-image paths with, so images load in emails. */
+  absoluteBase?: string;
+}
+
+function safeImageSrc(rawUrl: string, options: RenderOptions): string | null {
+  if (/^https:\/\//i.test(rawUrl)) return rawUrl;
+  if (rawUrl.startsWith(TEMPLATE_IMAGE_PATH) && /^[\w\-./]+$/.test(rawUrl) && !rawUrl.includes("..")) {
+    return options.absoluteBase ? options.absoluteBase.replace(/\/$/, "") + rawUrl : rawUrl;
+  }
+  return null;
+}
+
+function renderInline(text: string, options: RenderOptions = {}): string {
   // Links are swapped for placeholders first so the bare-URL pass and the
   // emphasis passes can't rewrite their markup.
   const tokens: string[] = [];
   const stash = (html: string) => `\u0000${tokens.push(html) - 1}\u0000`;
 
   let out = escapeHtml(text);
+
+  out = out.replace(/!\[([^\]|]*)(?:\|(\d{1,4}))?\]\(([^)\s]+)\)/g, (match, alt: string, width: string | undefined, url: string) => {
+    const src = safeImageSrc(url, options);
+    if (!src) return match;
+    const w = width ? Math.min(Number(width), 1200) : null;
+    return stash(
+      `<img src="${src}" alt="${alt}"${w ? ` width="${w}"` : ""} style="display:inline-block; max-width:100%; height:auto; border:0;${w ? ` width:${w}px;` : ""}" />`
+    );
+  });
 
   out = out.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (match, label: string, url: string) => {
     const href = safeHref(url);
@@ -57,7 +83,7 @@ function renderInline(text: string): string {
   return out.replace(/\u0000(\d+)\u0000/g, (_, i: string) => tokens[Number(i)]);
 }
 
-export function renderMarkdown(markdown: string): string {
+export function renderMarkdown(markdown: string, options: RenderOptions = {}): string {
   const lines = markdown.replace(/\r\n?/g, "\n").split("\n");
   const html: string[] = [];
   let paragraph: string[] = [];
@@ -65,7 +91,7 @@ export function renderMarkdown(markdown: string): string {
 
   const flushParagraph = () => {
     if (paragraph.length === 0) return;
-    html.push(`<p style="margin:0 0 14px 0;">${paragraph.map(renderInline).join("<br />")}</p>`);
+    html.push(`<p style="margin:0 0 14px 0;">${paragraph.map((l) => renderInline(l, options)).join("<br />")}</p>`);
     paragraph = [];
   };
   const flushList = () => {
@@ -73,7 +99,7 @@ export function renderMarkdown(markdown: string): string {
     const tag = list.ordered ? "ol" : "ul";
     html.push(
       `<${tag} style="margin:0 0 14px 0; padding-left:22px;">${list.items
-        .map((item) => `<li style="margin:0 0 4px 0;">${renderInline(item)}</li>`)
+        .map((item) => `<li style="margin:0 0 4px 0;">${renderInline(item, options)}</li>`)
         .join("")}</${tag}>`
     );
     list = null;
@@ -93,7 +119,7 @@ export function renderMarkdown(markdown: string): string {
       flushParagraph();
       flushList();
       const level = heading[1].length;
-      html.push(`<h${level} style="${HEADING_STYLES[level]}">${renderInline(heading[2])}</h${level}>`);
+      html.push(`<h${level} style="${HEADING_STYLES[level]}">${renderInline(heading[2], options)}</h${level}>`);
       continue;
     }
 

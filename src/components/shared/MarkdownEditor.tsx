@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { renderMarkdown } from "@/lib/markdown";
 import { fillTemplate, type TemplateVariable } from "@/lib/documentTemplates";
+import { Letterhead } from "@/components/shared/Letterhead";
 
 interface MarkdownEditorProps {
   value: string;
@@ -13,6 +14,10 @@ interface MarkdownEditorProps {
   previewValues: Record<string, string | undefined>;
   previewLabel?: string;
   minHeight?: number;
+  /** Show the preview on NZCC letterhead (for letters such as the offer letter). */
+  letterhead?: boolean;
+  /** Allow uploading images into the document (needs Settings access). */
+  allowImages?: boolean;
 }
 
 /** Highlights any {{variable}} left in rendered preview HTML. */
@@ -30,8 +35,13 @@ export function MarkdownEditor({
   previewValues,
   previewLabel = "Preview",
   minHeight = 360,
+  letterhead = false,
+  allowImages = true,
 }: MarkdownEditorProps) {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const [isUploading, setIsUploading] = useState(false);
+  const [imageError, setImageError] = useState("");
   const menuRef = useRef<HTMLDivElement>(null);
   const [isVariableMenuOpen, setIsVariableMenuOpen] = useState(false);
 
@@ -85,6 +95,28 @@ export function MarkdownEditor({
     });
   }
 
+  /** Uploads an image and inserts it at the cursor as ![name|width](url). */
+  async function uploadImage(file: File) {
+    setImageError("");
+    setIsUploading(true);
+    const body = new FormData();
+    body.append("file", file);
+    const res = await fetch("/api/admin/template-images", { method: "POST", body }).catch(() => null);
+    setIsUploading(false);
+    const data = res ? await res.json().catch(() => ({})) : {};
+    if (!res || !res.ok || !data.url) {
+      setImageError(data.error ?? "The image wasn't uploaded. Try again.");
+      return;
+    }
+    const alt = String(file.name).replace(/\.[^.]+$/, "").replace(/[\[\]|]/g, " ").trim() || "image";
+    replaceSelection(() => {
+      const text = `
+![${alt}|240](${data.url})
+`;
+      return { text, selectFrom: text.length, selectTo: text.length };
+    });
+  }
+
   function insertVariable(key: string) {
     setIsVariableMenuOpen(false);
     replaceSelection(() => {
@@ -107,6 +139,31 @@ export function MarkdownEditor({
           <button type="button" className={toolButton} onClick={() => prefixLines(() => "- ")} title="Bulleted list" aria-label="Bulleted list">• List</button>
           <button type="button" className={toolButton} onClick={() => prefixLines((i) => `${i + 1}. `)} title="Numbered list" aria-label="Numbered list">1. List</button>
           <button type="button" className={toolButton} onClick={insertLink} title="Link" aria-label="Link">Link</button>
+          {allowImages && (
+            <>
+              <button
+                type="button"
+                className={toolButton}
+                onClick={() => fileInputRef.current?.click()}
+                disabled={isUploading}
+                title="Insert image (PNG, JPG, GIF or WebP)"
+                aria-label="Insert image"
+              >
+                {isUploading ? "Uploading…" : "Image"}
+              </button>
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="image/png,image/jpeg,image/gif,image/webp"
+                className="hidden"
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  e.target.value = "";
+                  if (file) uploadImage(file);
+                }}
+              />
+            </>
+          )}
           <div ref={menuRef} className="relative ml-auto">
             <button
               type="button"
@@ -155,19 +212,26 @@ export function MarkdownEditor({
           aria-label="Document body (Markdown)"
         />
         <p className="px-3 py-1.5 text-[11px]" style={{ color: "#999", borderTop: "1px solid rgba(0,0,0,0.06)", backgroundColor: "#F8F8F6" }}>
-          **bold** · *italic* · ## heading · - list · [text](https://link) · links are detected automatically
+          **bold** · *italic* · ## heading · - list · [text](https://link){allowImages ? " · ![name|width](image) — change the number to resize" : ""}
         </p>
+        {imageError && <p role="alert" className="px-3 py-1.5 text-xs text-red-flag">{imageError}</p>}
       </div>
 
       <div className="flex flex-col rounded-lg overflow-hidden" style={{ border: "1.5px solid rgba(0,0,0,0.06)" }}>
         <p className="px-4 py-2.5 text-[11px] font-semibold uppercase tracking-widest" style={{ color: "#999", borderBottom: "1px solid rgba(0,0,0,0.06)", backgroundColor: "#F8F8F6" }}>
           {previewLabel}
         </p>
-        <div
-          className="flex-1 px-5 py-4 overflow-y-auto"
-          style={{ minHeight, color: "#222", fontSize: 15, lineHeight: 1.6 }}
-          dangerouslySetInnerHTML={{ __html: previewHtml || '<p style="color:#aaa;">Nothing to preview yet.</p>' }}
-        />
+        {letterhead ? (
+          <div className="flex-1 p-4 overflow-y-auto" style={{ minHeight, backgroundColor: "#F3F3F0" }}>
+            <Letterhead html={previewHtml} />
+          </div>
+        ) : (
+          <div
+            className="flex-1 px-5 py-4 overflow-y-auto"
+            style={{ minHeight, color: "#222", fontSize: 15, lineHeight: 1.6 }}
+            dangerouslySetInnerHTML={{ __html: previewHtml || '<p style="color:#aaa;">Nothing to preview yet.</p>' }}
+          />
+        )}
       </div>
     </div>
   );

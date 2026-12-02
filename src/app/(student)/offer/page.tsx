@@ -4,6 +4,7 @@ import Image from "next/image";
 import { prisma } from "@/lib/prisma";
 import { getDepositPaymentLink } from "@/lib/paymentSettings";
 import { Badge } from "@/components/ui/Badge";
+import { Letterhead } from "@/components/shared/Letterhead";
 import { OfferConditionCard } from "./OfferConditionCard";
 import { OfferResponseForm } from "./OfferResponseForm";
 import { WireTransferDetails } from "./WireTransferDetails";
@@ -85,6 +86,14 @@ export default async function OfferPage() {
           <p className="px-4 sm:px-8 pt-1 text-sm text-text-muted">
             Please respond by <strong>{longDate(offer.acceptanceDeadline)}</strong>.
           </p>
+        )}
+        {offer.letterMarkdown && (
+          <details open={isPending} className="mx-4 sm:mx-8 mt-5 rounded-xl" style={{ backgroundColor: "#F3F3F0" }}>
+            <summary className="px-4 py-3 text-sm font-semibold cursor-pointer" style={{ color: "#114E3B" }}>Your offer letter</summary>
+            <div className="px-2 sm:px-3 pb-3">
+              <Letterhead markdown={offer.letterMarkdown} title={offer.letterTitle} />
+            </div>
+          </details>
         )}
         {(offer.conditions.length > 0 || offer.notes) && (
           <div className="px-4 sm:px-8 pt-5">

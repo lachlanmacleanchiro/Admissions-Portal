@@ -3,7 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { permissionGuard } from "@/lib/permissions";
 import { createTimelineEvent } from "@/lib/timeline";
 import { logAudit } from "@/lib/audit";
-import { sendEmail } from "@/lib/email";
+import { sendEmail, buildAppUrl } from "@/lib/email";
 import { renderMarkdown } from "@/lib/markdown";
 import { findUnresolvedVariables } from "@/lib/documentTemplates";
 import { NextRequest, NextResponse } from "next/server";
@@ -46,7 +46,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     await sendEmail({
       to: application.student.email,
       subject: subject.trim(),
-      bodyHtml: renderMarkdown(bodyMarkdown),
+      bodyHtml: renderMarkdown(bodyMarkdown, { absoluteBase: buildAppUrl("/") }),
       footerNote: "Sent by the NZCC Admissions team. If you have any questions, please reply via the Messages page of the Applicant Portal.",
     });
   } catch (err) {

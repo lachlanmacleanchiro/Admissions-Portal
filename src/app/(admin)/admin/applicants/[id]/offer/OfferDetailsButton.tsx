@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
 import { Modal } from "@/components/ui/Modal";
+import { Letterhead } from "@/components/shared/Letterhead";
 import {
   INTERNATIONAL_BANK_DETAILS,
   OFFER_STATUS_BADGE,
@@ -32,6 +33,8 @@ export interface OfferDetails {
   signedEmail: string | null;
   signatureImage: string | null;
   depositAcknowledged: boolean;
+  letterTitle: string | null;
+  letterMarkdown: string | null;
   conditions: { id: string; conditionText: string; status: "PENDING" | "SATISFIED" | "WAIVED" }[];
 }
 
@@ -108,6 +111,23 @@ export function OfferDetailsButton({ applicationId, offer, canManage, depositSta
         size="lg"
       >
         <div className="flex flex-col gap-6">
+          {offer.responseStatus !== "PENDING" && offer.respondedAt && (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg px-4 py-3" style={{ backgroundColor: "#F8F8F6" }}>
+              <p className="text-xs" style={{ color: "#666" }}>The offer letter and the student&apos;s signed response, as one PDF.</p>
+              <a
+                href={`/api/admin/applicants/${applicationId}/offers/${offer.id}/pdf`}
+                download
+                className="inline-flex items-center gap-1.5 h-8 px-3.5 rounded-lg text-xs font-semibold text-white"
+                style={{ backgroundColor: "#114E3B" }}
+              >
+                <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.2} aria-hidden="true">
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M12 4v11m0 0l-4-4m4 4l4-4M5 20h14" />
+                </svg>
+                Download PDF
+              </a>
+            </div>
+          )}
+
           <section>
             <dl>
               <Row label="Status">
@@ -151,6 +171,19 @@ export function OfferDetailsButton({ applicationId, offer, canManage, depositSta
               </ul>
             </section>
           )}
+
+          <section>
+            <h3 className="text-[11px] font-semibold uppercase tracking-widest mb-2" style={{ color: "#999" }}>Offer letter sent to the student</h3>
+            {offer.letterMarkdown ? (
+              <div className="rounded-lg p-2 sm:p-3" style={{ backgroundColor: "#F3F3F0" }}>
+                <Letterhead markdown={offer.letterMarkdown} title={offer.letterTitle} />
+              </div>
+            ) : (
+              <p className="text-sm" style={{ color: "#888" }}>
+                This offer was sent before offer letters were saved with offers, so there&apos;s no letter on record. The PDF uses the current offer letter template.
+              </p>
+            )}
+          </section>
 
           <section>
             <h3 className="text-[11px] font-semibold uppercase tracking-widest mb-2" style={{ color: "#999" }}>Student's response</h3>

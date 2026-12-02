@@ -3,11 +3,14 @@ import { redirect } from "next/navigation";
 import { prisma } from "@/lib/prisma";
 import { DocumentTemplateManager } from "../DocumentTemplateManager";
 import { SettingsNav } from "../SettingsNav";
+import { getOfferLetterTemplate } from "@/lib/offerLetterServer";
 
 export default async function DocumentTemplatesSettingsPage() {
   const session = await auth();
   if (!session?.user || session.user.role !== "STAFF" || !session.user.isGlobalAdmin) redirect("/admin");
 
+  // Make sure the built-in offer letter exists so staff can edit it.
+  await getOfferLetterTemplate();
   const documentTemplates = await prisma.documentTemplate.findMany({
     orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }],
     include: { updatedBy: { select: { firstName: true, lastName: true } } },
@@ -28,6 +31,7 @@ export default async function DocumentTemplatesSettingsPage() {
           templates={documentTemplates.map((t) => ({
             id: t.id,
             stageKey: t.stageKey,
+            systemKey: t.systemKey,
             name: t.name,
             subject: t.subject,
             bodyMarkdown: t.bodyMarkdown,

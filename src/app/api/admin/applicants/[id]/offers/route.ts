@@ -6,6 +6,7 @@ import { notifyStudentOfOffer } from "@/lib/notifications";
 import { logAudit } from "@/lib/audit";
 import { DEFAULT_DEPOSIT_AMOUNT } from "@/lib/offers";
 import { getDepositPaymentLink } from "@/lib/paymentSettings";
+import { buildOfferLetter } from "@/lib/offerLetterServer";
 import { NextRequest, NextResponse } from "next/server";
 
 export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
@@ -112,6 +113,26 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
         ]
       : []),
   ]);
+
+  // The offer letter, filled from the template in Settings → Document Templates and kept as sent.
+  const issuer = await prisma.user.findUnique({ where: { id: session!.user.id }, select: { firstName: true, lastName: true } });
+  const letter = await buildOfferLetter({
+    applicationId: id,
+    staff: issuer ?? { firstName: "", lastName: "" },
+    type,
+    category: formCategory,
+    academicYear,
+    depositAmount,
+    acceptanceDeadline: offer.acceptanceDeadline,
+    conditions: offer.conditions.map((c) => c.conditionText),
+    notes,
+  }).catch((err) => {
+    console.error("Offer letter build failed", err);
+    return null;
+  });
+  if (letter) {
+    await prisma.offer.update({ where: { id: offer.id }, data: { letterTitle: letter.title, letterMarkdown: letter.markdown } });
+  }
 
   await createTimelineEvent({
     applicationId: id,

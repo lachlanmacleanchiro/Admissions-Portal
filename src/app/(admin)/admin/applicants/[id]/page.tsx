@@ -53,7 +53,7 @@ export default async function ApplicantDetailPage({ params }: { params: Promise<
 
   const [stageDocumentTemplates, documentSends, autoValues] = await Promise.all([
     prisma.documentTemplate.findMany({
-      where: { stageKey: app.currentStage, isActive: true },
+      where: { stageKey: app.currentStage, isActive: true, systemKey: null },
       orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }],
       select: { id: true, name: true, subject: true, bodyMarkdown: true },
     }),
