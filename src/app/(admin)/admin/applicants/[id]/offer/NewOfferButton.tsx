@@ -34,8 +34,9 @@ export function NewOfferButton({ applicationId, category, defaultAcademicYear, p
   const [deadline, setDeadline] = useState("");
   const [notifyStudent, setNotifyStudent] = useState(true);
   const [selectedStandard, setSelectedStandard] = useState<Set<string>>(new Set());
-  const [customConditions, setCustomConditions] = useState<string[]>([""]);
-  const [conditionNotes, setConditionNotes] = useState("");
+  // Custom conditions staff have confirmed, plus the one being typed.
+  const [customConditions, setCustomConditions] = useState<string[]>([]);
+  const [customDraft, setCustomDraft] = useState("");
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState("");
 
@@ -50,14 +51,25 @@ export function NewOfferButton({ applicationId, category, defaultAcademicYear, p
     });
   }
 
+  function addCustomCondition() {
+    const text = customDraft.trim().replace(/\s+/g, " ");
+    if (!text) return;
+    if (!customConditions.includes(text)) setCustomConditions([...customConditions, text]);
+    setCustomDraft("");
+  }
+
   async function handleSend() {
     setError("");
+    if (type === "CONDITIONAL" && customDraft.trim()) {
+      setError("Press Add to include the custom condition you typed, or clear it.");
+      return;
+    }
     const conditions = [
       ...Array.from(selectedStandard).map((conditionText) => ({ conditionText, isStandard: true })),
-      ...customConditions.filter((c) => c.trim()).map((conditionText) => ({ conditionText: conditionText.trim(), isStandard: false })),
+      ...customConditions.map((conditionText) => ({ conditionText, isStandard: false })),
     ];
-    if (type === "CONDITIONAL" && conditions.length === 0 && !conditionNotes.trim()) {
-      setError("Add at least one condition, or describe the conditions in the notes.");
+    if (type === "CONDITIONAL" && conditions.length === 0) {
+      setError("Add at least one condition for a conditional offer.");
       return;
     }
 
@@ -71,7 +83,6 @@ export function NewOfferButton({ applicationId, category, defaultAcademicYear, p
         depositAmount,
         acceptanceDeadline: deadline || null,
         conditions,
-        notes: type === "CONDITIONAL" ? conditionNotes.trim() || null : null,
         notifyStudent,
       }),
     });
@@ -85,8 +96,8 @@ export function NewOfferButton({ applicationId, category, defaultAcademicYear, p
 
     setIsOpen(false);
     setSelectedStandard(new Set());
-    setCustomConditions([""]);
-    setConditionNotes("");
+    setCustomConditions([]);
+    setCustomDraft("");
     setDeadline("");
     router.refresh();
   }
@@ -168,39 +179,47 @@ export function NewOfferButton({ applicationId, category, defaultAcademicYear, p
               </fieldset>
 
               <div>
-                <p className="block text-sm font-medium text-text mb-1.5">Custom conditions</p>
-                {customConditions.map((val, i) => (
+                <label htmlFor="offer-custom-condition" className="block text-sm font-medium text-text mb-1.5">Custom conditions</label>
+                {customConditions.length > 0 && (
+                  <ul className="flex flex-col gap-2 mb-2">
+                    {customConditions.map((c) => (
+                      <li key={c} className="flex items-start gap-2 rounded-lg pl-3 pr-1 py-1.5 text-sm" style={{ backgroundColor: "#EEF5F1", color: "#114E3B" }}>
+                        <span className="flex-1 py-1 break-words">{c}</span>
+                        <button
+                          type="button"
+                          onClick={() => setCustomConditions(customConditions.filter((x) => x !== c))}
+                          aria-label={`Remove condition: ${c}`}
+                          title="Remove"
+                          className="flex-shrink-0 w-7 h-7 rounded-md flex items-center justify-center hover:bg-black/[0.06] transition-colors"
+                        >
+                          <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.2} aria-hidden="true">
+                            <path strokeLinecap="round" d="M6 6l12 12M18 6L6 18" />
+                          </svg>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                <div className="flex gap-2">
                   <input
-                    key={i}
-                    aria-label={`Custom condition ${i + 1}`}
-                    value={val}
-                    onChange={(e) => {
-                      const next = [...customConditions];
-                      next[i] = e.target.value;
-                      setCustomConditions(next);
+                    id="offer-custom-condition"
+                    value={customDraft}
+                    onChange={(e) => setCustomDraft(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        addCustomCondition();
+                      }
                     }}
-                    placeholder="Enter condition text…"
-                    className={`${fieldClass} mb-2`}
+                    placeholder="e.g. Upload a copy of your student visa"
+                    className={fieldClass}
                     style={fieldStyle}
                   />
-                ))}
-                <button type="button" onClick={() => setCustomConditions([...customConditions, ""])} className="text-xs font-semibold" style={{ color: "#114E3B" }}>
-                  + Add another condition
-                </button>
-              </div>
-
-              <div>
-                <label htmlFor="offer-condition-notes" className="block text-sm font-medium text-text mb-1.5">Notes on the conditions</label>
-                <textarea
-                  id="offer-condition-notes"
-                  rows={4}
-                  value={conditionNotes}
-                  onChange={(e) => setConditionNotes(e.target.value)}
-                  placeholder="e.g. Please upload your final NCEA results by 15 January. Your place is confirmed once we've verified them."
-                  className={fieldClass}
-                  style={fieldStyle}
-                />
-                <p className="text-xs mt-1" style={{ color: "#999" }}>The student sees these notes with their offer.</p>
+                  <Button type="button" variant="secondary" onClick={addCustomCondition} disabled={!customDraft.trim()}>
+                    Add
+                  </Button>
+                </div>
+                <p className="text-xs mt-1" style={{ color: "#999" }}>The student sees each condition with their offer and can upload evidence for it.</p>
               </div>
             </>
           )}
