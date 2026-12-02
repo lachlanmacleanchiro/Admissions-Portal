@@ -7,6 +7,7 @@ import { DocumentVerifyButtons } from "./DocumentVerifyButtons";
 import { DocumentDeleteButton } from "./DocumentDeleteButton";
 import { DocumentPublishButton } from "./DocumentPublishButton";
 import { UploadDocumentButton } from "./UploadDocumentButton";
+import { FileIcon, formatFileSize as formatSize } from "@/components/shared/FileIcon";
 
 const DOCUMENT_TYPE_LABELS: Record<string, string> = {
   CITIZENSHIP_PROOF: "Citizenship / residency proof",
@@ -20,31 +21,8 @@ const DOCUMENT_TYPE_LABELS: Record<string, string> = {
 
 const GRID = "grid items-center gap-4 grid-cols-[minmax(0,2.5fr)_minmax(0,1.4fr)_72px_104px_150px_auto]";
 
-function formatSize(bytes: number) {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
-
 function formatDate(date: Date) {
   return new Date(date).toLocaleDateString("en-NZ", { day: "numeric", month: "short", year: "numeric" });
-}
-
-/** Small coloured tile showing the file type, like a file manager icon. */
-function FileIcon({ filename, mimeType }: { filename: string; mimeType: string }) {
-  const ext = filename.includes(".") ? filename.split(".").pop()!.toUpperCase().slice(0, 4) : "FILE";
-  const isImage = mimeType.startsWith("image/");
-  const isPdf = mimeType === "application/pdf";
-  const color = isPdf ? "#c0392b" : isImage ? "#2f7d5b" : "#2d5fa8";
-  return (
-    <div
-      className="flex-shrink-0 w-10 h-10 rounded-lg flex items-center justify-center text-[10px] font-bold"
-      style={{ backgroundColor: `${color}14`, color }}
-      aria-hidden="true"
-    >
-      {ext}
-    </div>
-  );
 }
 
 export default async function ApplicantDocumentsPage({ params }: { params: Promise<{ id: string }> }) {
