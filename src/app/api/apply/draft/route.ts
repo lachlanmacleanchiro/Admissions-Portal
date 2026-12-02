@@ -68,7 +68,7 @@ export async function POST(req: NextRequest) {
     }
     if (found.status !== "ok") {
       return Response.json(
-        { error: "There's already a saved application for this email. To keep working on it, choose “Continue a saved application” on the first page." },
+        { error: "There's already a saved application for this email. To keep working on it, sign in on the Applicant Portal sign-in page with this email and your password." },
         { status: 409 }
       );
     }

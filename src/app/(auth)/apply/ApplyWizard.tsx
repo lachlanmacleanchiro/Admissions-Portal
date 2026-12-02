@@ -12,6 +12,7 @@ import { UploadProgress } from "@/components/ui/UploadProgress";
 import { RESIDENCY_STATUS_LABELS, RESIDENCY_STATUS_KEYS } from "@/lib/residency";
 import { COUNTRIES, PRIORITY_COUNTRIES } from "@/lib/countries";
 import { CITIZENSHIP_PROOF_ACCEPT, CITIZENSHIP_PROOF_MIME_TYPES } from "@/lib/signupLaterTasks";
+import { takeResumedApplication, type ResumedApplication } from "@/lib/resumeHandoff";
 
 // Steps are referred to by key, so they can be reordered without renumbering.
 const STEPS = [
@@ -295,24 +296,18 @@ export function ApplyWizard({ openIntakeYears }: { openIntakeYears: IntakeYearOp
   const [restored, setRestored] = useState<{ savedAt: string } | null>(null);
   const [savedScreenEmail, setSavedScreenEmail] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
-  const [resumeOpen, setResumeOpen] = useState(false);
-  const [resumeEmail, setResumeEmail] = useState("");
-  const [resumePassword, setResumePassword] = useState("");
-  const [resumeError, setResumeError] = useState("");
-  const [isResuming, setIsResuming] = useState(false);
 
   const stepKey: StepKey = STEPS[step].key;
   const emailCheckSeq = useRef(0);
   const pendingFocus = useRef<string | null>(null);
   const prevStep = useRef(step);
 
-  // ── "Continue my application" links (from the saved-application email or login page) ──
+  // ── A saved application opened from the sign-in page ──
   useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    if (params.get("continue") === "1") {
-      setResumeOpen(true);
-      setResumeEmail(params.get("email") ?? "");
-    }
+    const app = takeResumedApplication();
+    if (app) restoreSaved(app);
+    // Runs once on mount; restoreSaved only reads props and sets state.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // ── Warn before leaving mid-application without saving ──
@@ -637,49 +632,24 @@ export function ApplyWizard({ openIntakeYears }: { openIntakeYears: IntakeYearOp
     window.scrollTo({ top: 0 });
   }
 
-  /** "Continue a saved application": loads it with the email + password it was saved with. */
-  async function resumeSaved(e: React.FormEvent) {
-    e.preventDefault();
-    setResumeError("");
-    if (!resumeEmail.trim() || !resumePassword) {
-      setResumeError("Enter the email and password you used when you saved your application.");
-      return;
-    }
-    setIsResuming(true);
-    const res = await fetch("/api/apply/draft/resume", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ email: resumeEmail.trim(), password: resumePassword }),
-    }).catch(() => null);
-    setIsResuming(false);
-    if (!res) {
-      setResumeError("We couldn't reach the server. Check your connection and try again.");
-      return;
-    }
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      setResumeError(data.error ?? "We couldn't open your saved application. Try again.");
-      return;
-    }
-
-    const { transcriptLater: tLater, citizenshipLater: cLater, savedEducationIndices: eduIdx, ...answers } = (data.data ?? {}) as Partial<FormState> & SavedExtras;
+  /** Opens a saved application handed over by the sign-in page. */
+  function restoreSaved(app: ResumedApplication) {
+    const { transcriptLater: tLater, citizenshipLater: cLater, savedEducationIndices: eduIdx, ...answers } = (app.data ?? {}) as Partial<FormState> & SavedExtras;
     const intakeStillOpen = openIntakeYears.some((iy) => iy.id === answers.intakeYearId);
     resetForm();
     setForm({
       ...INITIAL_STATE,
       ...answers,
-      password: resumePassword,
+      password: app.password,
       intakeYearId: intakeStillOpen ? answers.intakeYearId! : openIntakeYears.length === 1 ? openIntakeYears[0].id : "",
     });
     setTranscriptLater(!!tLater);
     setCitizenshipLater(!!cLater);
     setSavedEducationIndices(new Set(eduIdx ?? []));
-    setSavedFiles(data.files ?? {});
-    setDraftAuth({ email: data.email, password: resumePassword });
-    setRestored({ savedAt: data.savedAt });
-    setStep(Math.min(Math.max(0, Number(data.step) || 0), STEPS.length - 1));
-    setResumeOpen(false);
-    setResumePassword("");
+    setSavedFiles(app.files ?? {});
+    setDraftAuth({ email: app.email, password: app.password });
+    setRestored({ savedAt: app.savedAt });
+    setStep(Math.min(Math.max(0, Number(app.step) || 0), STEPS.length - 1));
     setSavedScreenEmail(null);
   }
 
@@ -834,7 +804,7 @@ export function ApplyWizard({ openIntakeYears }: { openIntakeYears: IntakeYearOp
         </div>
         <h2 className="font-serif text-2xl text-text mb-4">Your application is saved</h2>
         <p className="text-sm text-text-muted max-w-lg leading-relaxed">
-          You&apos;ve been signed out of your application on this device. To carry on — here or on another phone, tablet or computer — go to the application page, choose <strong>Continue a saved application</strong>, and enter:
+          You&apos;ve been signed out of your application on this device. To carry on — here or on another phone, tablet or computer — go to the <strong>Applicant Portal sign-in page</strong> and sign in with:
         </p>
         <ul className="text-sm mt-4 text-left rounded-lg px-5 py-3 max-w-md w-full" style={{ backgroundColor: "#F8F8F6", color: "#333" }}>
           <li>Email: <strong className="break-all">{savedScreenEmail}</strong></li>
@@ -843,14 +813,7 @@ export function ApplyWizard({ openIntakeYears }: { openIntakeYears: IntakeYearOp
         <p className="text-sm text-text-muted max-w-lg leading-relaxed mt-4">
           We&apos;ve also emailed you a link to continue. Saved applications are kept for 30 days after your last save.
         </p>
-        <Button
-          className="mt-8"
-          onClick={() => {
-            setResumeEmail(savedScreenEmail);
-            setResumeOpen(true);
-            setSavedScreenEmail(null);
-          }}
-        >
+        <Button className="mt-8" onClick={() => router.push(`/login?email=${encodeURIComponent(savedScreenEmail)}`)}>
           Continue now
         </Button>
       </div>
@@ -906,28 +869,6 @@ export function ApplyWizard({ openIntakeYears }: { openIntakeYears: IntakeYearOp
       <StepShell stepIndex={step}>
         {stepKey === "path" && (
           <div className="flex flex-col gap-4">
-            <div className="rounded-xl px-4 py-3" style={{ backgroundColor: "#F8F8F6", border: "1px solid rgba(0,0,0,0.06)" }}>
-              {resumeOpen ? (
-                <form onSubmit={resumeSaved} className="flex flex-col gap-3" aria-labelledby="resume-heading">
-                  <p id="resume-heading" className="text-sm font-semibold text-text">Continue a saved application</p>
-                  <p className="text-xs text-text-muted -mt-2">Enter the email and password you used when you saved it.</p>
-                  <Input label="Email" id="resume-email" type="email" inputMode="email" autoComplete="email" value={resumeEmail} onChange={(e) => setResumeEmail(e.target.value)} />
-                  <Input label="Password" id="resume-password" type="password" autoComplete="current-password" value={resumePassword} onChange={(e) => setResumePassword(e.target.value)} />
-                  {resumeError && <p role="alert" className="text-xs text-red-flag">{resumeError}</p>}
-                  <div className="flex gap-3">
-                    <Button type="submit" size="sm" isLoading={isResuming}>Continue</Button>
-                    <Button type="button" size="sm" variant="ghost" onClick={() => { setResumeOpen(false); setResumeError(""); }}>Cancel</Button>
-                  </div>
-                </form>
-              ) : (
-                <p className="text-sm" style={{ color: "#444" }}>
-                  Started an application already?{" "}
-                  <button type="button" onClick={() => setResumeOpen(true)} className="font-semibold underline" style={{ color: "#114E3B" }}>
-                    Continue a saved application
-                  </button>
-                </p>
-              )}
-            </div>
             <p className="text-sm text-text-muted mb-2">Select the option that best describes your application.</p>
             <div id="f-category" role="group" aria-label="Applicant type" className="grid grid-cols-2 gap-3">
               {([

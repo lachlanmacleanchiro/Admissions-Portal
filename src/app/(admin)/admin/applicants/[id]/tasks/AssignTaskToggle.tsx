@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { AssignTaskForm, type TaskKind } from "./AssignTaskForm";
 import type { StaffOption } from "@/lib/staff";
 
@@ -17,7 +17,7 @@ const KINDS: { value: TaskKind; title: string; description: string }[] = [
   },
 ];
 
-export function AssignTaskToggle({ applicationId, staffId, staffOptions }: { applicationId: string; staffId: string; staffOptions: StaffOption[] }) {
+export function AssignTaskToggle({ applicationId, staffId, staffOptions, leading }: { applicationId: string; staffId: string; staffOptions: StaffOption[]; leading?: ReactNode }) {
   const [isOpen, setIsOpen] = useState(false);
   const [kind, setKind] = useState<TaskKind | null>(null);
 
@@ -27,9 +27,9 @@ export function AssignTaskToggle({ applicationId, staffId, staffOptions }: { app
   }
 
   return (
-    <div className="mb-8">
-      <div className="flex items-center justify-between mb-3">
-        <p className="text-[11px] font-semibold uppercase tracking-widest" style={{ color: "#999" }}>Tasks</p>
+    <div className="mb-4">
+      <div className="flex items-center justify-between gap-3 flex-wrap mb-3">
+        <div>{leading}</div>
         <button
           onClick={() => (isOpen ? close() : setIsOpen(true))}
           aria-label={isOpen ? "Close new task form" : "New task"}

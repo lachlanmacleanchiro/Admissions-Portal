@@ -28,11 +28,11 @@ export default async function ApplyPage() {
             <h1 className="font-serif text-xl sm:text-2xl font-bold text-text">Apply to the New Zealand College of Chiropractic</h1>
             <p className="text-sm text-text-muted mt-1">Bachelor of Chiropractic — Online Application</p>
             <p className="text-sm mt-3" style={{ color: "#555" }}>
-              Already applied?{" "}
+              Already applied, or saved an application to finish later?{" "}
               <Link href="/login" className="font-semibold underline" style={{ color: "#114E3B" }}>
-                Log in
-              </Link>{" "}
-              to check your application.
+                Sign in
+              </Link>
+              .
             </p>
           </div>
 

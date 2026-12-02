@@ -78,7 +78,7 @@ export async function purgeExpiredDrafts() {
 /** Emails the applicant how to continue their saved application. Never throws. */
 export async function emailDraftSaved(email: string, firstName: string) {
   try {
-    const continueUrl = buildAppUrl(`/apply?continue=1&email=${encodeURIComponent(email)}`);
+    const continueUrl = buildAppUrl(`/login?email=${encodeURIComponent(email)}`);
     const safeName = firstName.replace(/[<>&"]/g, "");
     await sendEmail({
       to: email,
@@ -87,8 +87,8 @@ export async function emailDraftSaved(email: string, firstName: string) {
 <p>Your application to the New Zealand College of Chiropractic has been saved. You can pick up where you left off on any device — your phone, tablet or computer.</p>
 <p><strong>To continue:</strong></p>
 <ol style="padding-left:20px; margin:0 0 16px;">
-<li style="margin-bottom:6px;">Open the link below (or go to the application page and choose <strong>Continue a saved application</strong>).</li>
-<li style="margin-bottom:6px;">Enter this email address and the password you created.</li>
+<li style="margin-bottom:6px;">Open the link below (or go to the Applicant Portal sign-in page).</li>
+<li style="margin-bottom:6px;">Sign in with this email address and the password you created. Your application opens where you left off.</li>
 </ol>
 <table role="presentation" cellpadding="0" cellspacing="0" style="margin: 20px 0;"><tr><td style="border-radius:8px; background-color:#00733F;"><a href="${continueUrl}" style="display:inline-block; padding: 12px 24px; font-size:14px; font-weight:600; color:#ffffff; text-decoration:none; border-radius:8px;">Continue my application</a></td></tr></table>
 <p>Saved applications are kept for ${DRAFT_TTL_DAYS} days after you last save, so please submit yours before then.</p>

@@ -1,12 +1,13 @@
 ﻿"use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { signIn } from "next-auth/react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import Image from "next/image";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
+import { storeResumedApplication } from "@/lib/resumeHandoff";
 
 export default function LoginPage() {
   const router = useRouter();
@@ -16,6 +17,34 @@ export default function LoginPage() {
   const [isLoading, setIsLoading] = useState(false);
   const [unverified, setUnverified] = useState(false);
   const [resendStatus, setResendStatus] = useState<"idle" | "sending" | "sent">("idle");
+
+  // The "your application is saved" email links here with the email filled in.
+  useEffect(() => {
+    const prefill = new URLSearchParams(window.location.search).get("email");
+    if (prefill) setEmail(prefill);
+  }, []);
+
+  /**
+   * No portal account matched: the same email + password may belong to an application
+   * that was saved but not submitted. If so, open it in the application form.
+   */
+  async function tryResumeSavedApplication(): Promise<"opened" | "locked" | "none"> {
+    const res = await fetch("/api/apply/draft/resume", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email: email.trim(), password }),
+    }).catch(() => null);
+    if (!res) return "none";
+    const data = await res.json().catch(() => ({}));
+    if (res.status === 423) {
+      setError(data.error ?? "Too many attempts. Try again later.");
+      return "locked";
+    }
+    if (!res.ok) return "none";
+    storeResumedApplication({ ...data, password });
+    router.push("/apply");
+    return "opened";
+  }
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -39,7 +68,11 @@ export default function LoginPage() {
       } else if (result.code === "ACCOUNT_DELETION_REQUESTED") {
         setError("This account is pending deletion. Please contact Support@nzcc.ac.nz.");
       } else {
-        setError("Invalid email or password.");
+        setIsLoading(true);
+        const resumed = await tryResumeSavedApplication();
+        if (resumed === "opened") return;
+        setIsLoading(false);
+        if (resumed === "none") setError("Invalid email or password.");
       }
       return;
     }
@@ -124,10 +157,7 @@ export default function LoginPage() {
             </Link>
           </div>
           <p className="mt-4 pt-4 text-xs text-center text-text-muted" style={{ borderTop: "1px solid rgba(0,0,0,0.06)" }}>
-            Started an application but haven&apos;t submitted it yet?{" "}
-            <Link href="/apply?continue=1" className="font-semibold text-green hover:text-green-dark underline">
-              Continue your application
-            </Link>
+            Saved an application to finish later? Sign in above with the same email and password to carry on where you left off.
           </p>
         </div>
       </div>

@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { Button } from "@/components/ui/Button";
 import { Modal } from "@/components/ui/Modal";
-import { DEFAULT_DEPOSIT_AMOUNT, offerResponseOptions, type OfferFormCategory } from "@/lib/offers";
+import { DEFAULT_DEPOSIT_AMOUNT, type OfferFormCategory } from "@/lib/offers";
 
 const STANDARD_CONDITIONS = [
   "Successful completion of NCEA Level 3 (or equivalent) with required credits",
@@ -40,8 +40,6 @@ export function NewOfferButton({ applicationId, category, defaultAcademicYear, p
   const [error, setError] = useState("");
 
   const isDomestic = category === "DOMESTIC";
-  const yearNumber = Number(academicYear);
-  const previewYear = Number.isInteger(yearNumber) && yearNumber > 2000 ? yearNumber : defaultAcademicYear;
 
   function toggleStandard(text: string) {
     setSelectedStandard((prev) => {
@@ -110,15 +108,6 @@ export function NewOfferButton({ applicationId, category, defaultAcademicYear, p
 
       <Modal isOpen={isOpen} onClose={() => setIsOpen(false)} title="Send new offer" size="lg">
         <div className="flex flex-col gap-5">
-          <div className="rounded-lg px-4 py-3 text-sm" style={{ backgroundColor: "#EEF5F1", color: "#114E3B" }}>
-            <p className="font-semibold">{isDomestic ? "Domestic" : "International"} response form</p>
-            <p className="text-xs mt-0.5" style={{ color: "#2f6b55" }}>
-              {isDomestic
-                ? "The student chooses from 4 options, signs, and pays their deposit by card using the payment link from Settings."
-                : "The student chooses from 3 options, signs, and pays their deposit by wire transfer to the College's ASB account."}
-            </p>
-          </div>
-
           {hasPendingOffer && (
             <p className="rounded-lg px-4 py-3 text-xs" style={{ backgroundColor: "#FFF8ED", border: "1px solid rgba(199,154,59,0.3)", color: "#8a6416" }}>
               This student already has an offer awaiting a response. Sending a new one marks that offer as expired.
@@ -215,15 +204,6 @@ export function NewOfferButton({ applicationId, category, defaultAcademicYear, p
               </div>
             </>
           )}
-
-          <details className="rounded-lg px-4 py-3" style={{ backgroundColor: "#F8F8F6" }}>
-            <summary className="text-sm font-medium cursor-pointer" style={{ color: "#333" }}>Preview the student's options</summary>
-            <ol className="mt-3 flex flex-col gap-2 list-decimal pl-5 text-xs" style={{ color: "#555" }}>
-              {offerResponseOptions(category, previewYear).map((o) => (
-                <li key={o.value}>{o.label}</li>
-              ))}
-            </ol>
-          </details>
 
           <label className="flex items-center gap-2 text-sm" style={{ color: "#333" }}>
             <input type="checkbox" checked={notifyStudent} onChange={(e) => setNotifyStudent(e.target.checked)} />

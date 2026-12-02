@@ -94,17 +94,23 @@ export default async function ApplicantTasksPage({
 
   return (
     <div>
-      {canAssign && (
-        <AssignTaskToggle applicationId={id} staffId={session.user.id} staffOptions={staffOptions} />
-      )}
-
-      <SubTabs
-        label="Task status"
-        tabs={[
-          { href: base, label: "Active", count: activeTasks.length, active: !showArchived },
-          { href: `${base}?view=archived`, label: "Archived", count: archivedTasks.length, active: showArchived },
-        ]}
-      />
+      {(() => {
+        const pills = (
+          <SubTabs
+            label="Task status"
+            variant="pills"
+            tabs={[
+              { href: base, label: "Active", count: activeTasks.length, active: !showArchived },
+              { href: `${base}?view=archived`, label: "Archived", count: archivedTasks.length, active: showArchived },
+            ]}
+          />
+        );
+        return canAssign ? (
+          <AssignTaskToggle applicationId={id} staffId={session.user.id} staffOptions={staffOptions} leading={pills} />
+        ) : (
+          <div className="mb-4">{pills}</div>
+        );
+      })()}
 
       <div className="bg-white rounded-2xl shadow-sm overflow-hidden">
         {tasks.length === 0 ? (
